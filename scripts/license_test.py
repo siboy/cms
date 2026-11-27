@@ -193,15 +193,27 @@ def main():
     o = bad({"items": [{"module": "bising", "months": 12}, {"module": "udara", "months": 12}], "payment_ref": "TRF-001"})
     check(o.status_code == 201, "pesanan dibuat")
     od = o.get_json()["order"]
-    check(od["status"] == "pending" and od["total"] == 2200000 and len(od["items"]) == 2, "pending, total dihitung server (2.200.000)")
+    check(od["status"] == "pending" and od["subtotal"] == 2200000 and len(od["items"]) == 2, "pending, total dihitung server (2.200.000)")
     check(not on_for(2), "belum dikonfirmasi -> engine tetap terkunci")
     # klien tak bisa memalsukan harga / status lunas
     for uid_ in (1, 2):
         check(c.post("/api/license/orders", json={"contact": CT, "items": [{"module": "bising", "months": 12}], "paid": True}, headers=H(uid_)).status_code == 403,
               f"'tandai lunas' (paid) DITOLAK untuk semua pengguna tenant (pengguna {uid_}, termasuk admin tenant)")
     o2 = c.post("/api/license/orders", json={"contact": CT, "items": [{"module": "bising", "months": 12, "price": 1}]}, headers=H(2)).get_json()["order"]
-    check(o2["total"] == 1000000 and o2["status"] == "pending", "harga dari klien diabaikan; pesanan selalu pending")
+    check(o2["subtotal"] == 1000000 and o2["status"] == "pending", "harga dari klien diabaikan; pesanan selalu pending")
     check(c.post(f"/api/license/orders/{o2['id']}/cancel", headers=H(3)).status_code == 403, "pengguna lain tak bisa membatalkan pesanan orang")
+    # ---- KODE UNIK nominal: 4 digit terakhir HP bila ada, selain itu 4 digit acak; unik antar pesanan pending pembeli lain
+    last4 = int(CT["phone"].replace("+", "")[-4:]) if isinstance(CT, dict) and CT.get("phone") else None
+    check(last4 is not None and od["unique_code"] == lic.UNIQUE_BASE + last4 and od["total"] == od["subtotal"] + od["unique_code"], f"total = subtotal + kode unik (4 digit terakhir HP {last4})")
+    check(lic.payment_info(od)["unique_code"] == od["unique_code"] and lic.payment_info(od)["subtotal"] == od["subtotal"] and "kode unik" in " ".join(lic.payment_info(od)["steps"]), "instruksi bayar memuat rincian kode unik")
+    k, src = lic.pick_unique_code(None, 1000, set())
+    check(src == "random" and 0 <= k <= 9999, "tanpa HP -> kode acak 4 digit")
+    k, src = lic.pick_unique_code("6281234567890", 1000, set())
+    check((k, src) == (7890, "phone"), "dengan HP -> 4 digit terakhir")
+    k, src = lic.pick_unique_code("6281234567890", 1000, {1000 + lic.UNIQUE_BASE + 7890})
+    check(src == "random" and k != 7890 and (1000 + lic.UNIQUE_BASE + k) not in {1000 + lic.UNIQUE_BASE + 7890}, "total bentrok dgn pesanan lain -> pakai kode acak bebas")
+    check(len({lic.pick_unique_code(None, 1000, set())[0] for _ in range(30)}) > 5, "kode acak benar-benar bervariasi")
+
     check(c.post(f"/api/license/orders/{o2['id']}/cancel", headers=H(2)).get_json()["order"]["status"] == "cancelled", "pembeli bisa membatalkan pesanannya")
     for uid_ in (1, 2):
         check(c.post(f"/api/license/orders/{od['id']}/confirm", json={}, headers=H(uid_)).status_code in GONE, f"endpoint konfirmasi TIDAK ada di tenant (pengguna {uid_})")
@@ -313,7 +325,7 @@ def main():
     check(c.post("/api/license/orders", json={"contact": CT, "items": [item(999)]}, headers=H(2)).status_code == 404, "laporan tak ada / tak terlihat ditolak")
     check(c.post("/api/license/orders", json={"contact": CT, "items": [{"module": "tambang", "scope": "report"}]}, headers=H(2)).status_code == 400, "per-laporan tanpa doc_id ditolak")
     o = c.post("/api/license/orders", json={"contact": CT, "items": [item(10), item(10)]}, headers=H(2)).get_json()["order"]
-    check(o["total"] == 750000 and len(o["items"]) == 1 and o["items"][0]["scope"] == "report" and o["items"][0]["doc_title"] == "ANDAL ALE", "pesanan per-laporan: 1 baris, harga server, judul laporan tercatat")
+    check(o["subtotal"] == 750000 and len(o["items"]) == 1 and o["items"][0]["scope"] == "report" and o["items"][0]["doc_title"] == "ANDAL ALE", "pesanan per-laporan: 1 baris, harga server, judul laporan tercatat")
     OP.confirm(o['id'], {"payment_ref": "TRF-RPT"}); flag_reset()
 
     def on_doc(uid, doc, key="tambang"):
@@ -375,7 +387,7 @@ def main():
     check(et["list_prices"]["12"] == 100000 and et["prices"]["12"] == 60000 and et["discount_pct"] == 40 and et["prices"]["report"] == 12000, "katalog: harga daftar, diskon 40%, harga ditagihkan 60%")
     od = c.post("/api/license/orders", json={"contact": CT, "items": [{"module": "tambang", "months": 12}]}, headers=H(3)).get_json()["order"]
     it0 = od["items"][0]
-    check(od["total"] == 60000 and it0["price"] == 60000 and it0["list_price"] == 100000 and it0["discount_pct"] == 40, "pesanan menagih harga setelah diskon & menyimpan harga daftar + persen diskon")
+    check(od["subtotal"] == 60000 and it0["price"] == 60000 and it0["list_price"] == 100000 and it0["discount_pct"] == 40, "pesanan menagih harga setelah diskon & menyimpan harga daftar + persen diskon")
     check(OP.prices({"prices": {"tambang": {"12": 1, "discount": 95}}}).status_code == 400, "diskon > 90% ditolak")
     check(lic.effective(42500, 40) == 25500 and lic.effective(535900, 40) == 321500 and lic.effective(None, 40) is None and lic.effective(10000, 0) == 10000, "hitungan diskon (dibulatkan Rp100)")
 
@@ -452,7 +464,7 @@ def main():
         # beli: pesanan 12.500, pending, hanya untuk diri sendiri
         bt = c.post("/api/license/orders", json={"contact": CT, "items": [{"module": tk, "scope": "copy"}, {"module": tk, "scope": "copy"}]}, headers=H(2))
         ob = bt.get_json()["order"]
-        check(bt.status_code == 201 and ob["total"] == 12500 and len(ob["items"]) == 1 and ob["items"][0]["scope"] == "copy" and ob["status"] == "pending", "pesanan template: Rp 12.500, 1 baris (duplikat dibuang), pending")
+        check(bt.status_code == 201 and ob["subtotal"] == 12500 and len(ob["items"]) == 1 and ob["items"][0]["scope"] == "copy" and ob["status"] == "pending", "pesanan template: Rp 12.500, 1 baris (duplikat dibuang), pending")
         check(c.post("/api/license/orders", json={"contact": CT, "items": [{"module": "tpl:tidak-ada", "scope": "copy"}]}, headers=H(2)).status_code == 400, "template tak dikenal ditolak")
         check(c.post("/api/license/orders", json={"contact": CT, "items": [{"module": tk, "scope": "copy"}], "for": {"type": "tenant"}}, headers=H(2)).status_code == 403, "template tak bisa dibelikan untuk tenant/orang lain")
         check(c.post("/api/license/orders", json={"contact": CT, "items": [{"module": tk, "scope": "copy"}], "paid": True}, headers=H(1)).status_code == 403, "admin tenant tak bisa 'tandai lunas' pembelian template")
@@ -498,7 +510,7 @@ def main():
         # harga diatur superadmin
         check(OP._run(lambda: ops.set_tpl_price(st, 20000)).status_code == 200 and lic.tpl_price(st) == 20000, "superadmin mengubah harga per impor")
         bt2 = c.post("/api/license/orders", json={"contact": CT, "items": [{"module": tk, "scope": "copy"}]}, headers=H(3)).get_json()["order"]
-        check(bt2["total"] == 20000, "pesanan memakai harga baru")
+        check(bt2["subtotal"] == 20000, "pesanan memakai harga baru")
         check(OP._run(lambda: ops.set_tpl_price(st, 5)).status_code == 400, "harga tak masuk akal ditolak")
         check(c.put("/api/license/tpl_price", json={"price": 1}, headers=H(1)).status_code in GONE, "tidak ada endpoint harga template di tenant")
         ov2 = ops.overview(st)
@@ -541,7 +553,7 @@ def main():
     SENT.clear()
     fo = c.post("/api/license/orders", json={"contact": CT, "items": [FI]}, headers=H(1))
     fod = fo.get_json()["order"]
-    check(fo.status_code == 201 and fod["total"] == 2_000_000 and fod["holder_type"] == "tenant" and fod["items"][0]["months"] == 12 and fod["status"] == "pending", "admin membuat pesanan: Rp 2.000.000, 12 bulan, untuk seluruh tenant, pending")
+    check(fo.status_code == 201 and fod["subtotal"] == 2_000_000 and fod["holder_type"] == "tenant" and fod["items"][0]["months"] == 12 and fod["status"] == "pending", "admin membuat pesanan: Rp 2.000.000, 12 bulan, untuk seluruh tenant, pending")
     check(not feat_on(), "pesanan belum dibayar -> fitur tetap tersembunyi")
     sv = c.get("/api/license/store?item=feat:import_outline", headers=H(1)).get_json()
     check(sv["tpl_items"] and sv["tpl_items"][0]["feat"] and sv["tpl_items"][0]["price"] == 2_000_000 and sv["tpl_items"][0]["can_buy"] is True and sv["labels"]["feat:import_outline"].startswith("Fitur premium"), "Toko memuat kartu fitur premium")
@@ -549,7 +561,7 @@ def main():
     # OCR: nominal besar TIDAK diaktifkan otomatis walau bukti cocok
     ok_png = _io.BytesIO(); Image.new("RGB", (300, 200), (7, 7, 7)).save(ok_png, "PNG")
     now_ = lic._now()
-    txt = f"Transfer Berhasil\nNominal Rp 2.000.000\n{now_.strftime('%d %b %Y, %H:%M:%S')} WIB\nNo. Referensi: 9000000000777"
+    txt = f"Transfer Berhasil\nNominal Rp {format(fod['total'], ',').replace(',', '.')}\n{now_.strftime('%d %b %Y, %H:%M:%S')} WIB\nNo. Referensi: 9000000000777"
     pr_ = lic.submit_proof(st, fod["id"], "admin", ok_png.getvalue(), now=now_, ocr=lambda _p: txt)
     check(pr_["result"] == "manual" and "nominal besar" in " ".join(pr_["reasons"]) and pr_["order"]["status"] == "pending" and pr_["order"]["verify_state"] == "manual", "bukti cocok TAPI nominal > batas otomatis -> wajib konfirmasi superadmin")
     check(not feat_on(), "OCR tidak mengaktifkan fitur bernilai besar")

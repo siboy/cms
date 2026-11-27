@@ -379,7 +379,7 @@ def main():
     check(r.status_code == 201, f"pesan kode: {r.get_data(as_text=True)[:150]}")
     j = r.get_json()
     o1 = j["order"]
-    check(o1["total"] == 60000 and o1["items"][0]["list_price"] == 250000 and o1["items"][0]["discount_pct"] == 76 and o1["status"] == "pending" and o1["items"][0]["module_key"] == "corp:pt-maju" and o1["items"][0]["months"] == 12, "pesanan kode promo Rp 60.000 (daftar 250.000, hemat 76%) / 12 bulan")
+    check(o1["subtotal"] == 60000 and o1["items"][0]["list_price"] == 250000 and o1["items"][0]["discount_pct"] == 76 and o1["status"] == "pending" and o1["items"][0]["module_key"] == "corp:pt-maju" and o1["items"][0]["months"] == 12, "pesanan kode promo Rp 60.000 (daftar 250.000, hemat 76%) / 12 bulan")
     check(j["pay_url"].startswith(f"/store?pay={o1['id']}") and j["company"]["status"] == "ordered", "arahan bayar + status ordered")
     check(A.get("/api/company/me").get_json()["pending_order"]["id"] == o1["id"], "pesanan menunggu tampil di company/me")
     r = A.post("/api/company/order", json={"code": "pt-baru", "name": "PT Baru"}, headers=H)
@@ -456,7 +456,7 @@ def main():
     r = adm.post("/api/company/seats/order", json={"user_ids": [byu["sari"]["id"], byu["tono"]["id"]], "months": 12}, headers=H)
     check(r.status_code == 201, r.get_data(as_text=True)[:150])
     o = r.get_json()["order"]
-    check(o["total"] == 126000 and len(o["items"]) == 2 and all(i["price"] == 63000 and i["list_price"] == 70000 and i["discount_pct"] == 10 for i in o["items"]), "2 akun x 63.000 = 126.000 (label coret 70.000)")
+    check(o["subtotal"] == 126000 and len(o["items"]) == 2 and all(i["price"] == 63000 and i["list_price"] == 70000 and i["discount_pct"] == 10 for i in o["items"]), "2 akun x 63.000 = 126.000 (label coret 70.000)")
     check(adm.get("/api/company/seats").get_json()["users"][1]["pending_order"] == o["id"], "kursi menunggu bayar ditandai")
     r = sari.post("/api/login", json={"username": "sari", "password": "password123"}, headers=H)
     check(r.status_code == 401, "belum lunas -> belum bisa masuk")
@@ -467,7 +467,7 @@ def main():
     # 24 bulan: 77.000 per akun; perpanjangan menambah dari akhir masa
     r = adm.post("/api/company/seats/order", json={"user_ids": [byu["sari"]["id"]], "months": 24}, headers=H)
     o24 = r.get_json()["order"]
-    check(o24["total"] == 77000 and o24["items"][0]["discount_pct"] == 45 and o24["items"][0]["list_price"] == 140000, "24 bulan = 77.000 (diskon 45% dari 140.000)")
+    check(o24["subtotal"] == 77000 and o24["items"][0]["discount_pct"] == 45 and o24["items"][0]["list_price"] == 140000, "24 bulan = 77.000 (diskon 45% dari 140.000)")
     license_ops.confirm(st2, o24["id"], "OCR")
     end2 = acc.seat_end(st2, byu["sari"]["id"])
     check(end2[:4] == str(int(end[:4]) + 2) and end2[5:10] == end[5:10], f"perpanjangan 24 bulan dari akhir masa lama ({end} -> {end2})")

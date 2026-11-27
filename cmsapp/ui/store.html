@@ -168,7 +168,7 @@ $('#cgo').onclick=()=>{
   const m=document.createElement('div');m.className='mask';
   m.innerHTML=`<form class="dlg"><b>Checkout — langkah 1 dari 2: data kontak</b>
    <div>${S.cart.map((c,i)=>`<div class="small" style="display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:3px 0"><span>${esc(c.label)}</span><span>${c.list&&c.list!==c.price?`<s class="mut">${rp(c.list)}</s> `:''}<b>${rp(c.price)}</b> <button type="button" data-rm="${i}" class="d small">✕</button></span></div>`).join('')}
-     <div style="display:flex;justify-content:space-between;font-size:16px;margin-top:6px"><b>Total belanja</b><b>${rp(tot)}</b></div></div>
+     <div style="display:flex;justify-content:space-between;font-size:16px;margin-top:6px"><b>Total belanja</b><b>${rp(tot)}</b></div><div class="small mut">Di langkah berikutnya ditambah <b>kode unik</b> (4 digit terakhir nomor WhatsApp) sebagai penanda transfer QRIS Anda.</div></div>
    <div class="small mut">Untuk: <b>${esc(holdLabel())}</b></div>
    <div class="note" id="cNote">📣 Pastikan <b>nomor WhatsApp</b> dan <b>email</b> di bawah ini <b>aktif</b>. Instruksi pembayaran dikirim ke email, dan pemberitahuan aktivasi lisensi oleh admin dikirim lewat <b>email dan WhatsApp</b>.</div>
    <label>Nomor WhatsApp aktif<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="081234567890" value="${esc(d.me.phone_wa||'')}"></label>
@@ -199,10 +199,11 @@ function payDlg(o,pay,notify){
   m.innerHTML=`<form class="dlg"><b>Langkah 2 dari 2: bayar via QRIS — ${esc(pay.order_code)}</b>
    <div style="text-align:center"><div class="small mut">Nominal yang harus ditransfer</div>
     <div style="font-size:30px;font-weight:800;letter-spacing:.3px">${rp(pay.amount)}</div>
+    ${pay.unique_code?`<div class="small mut">${rp(pay.subtotal)} pesanan + <b>${rp(pay.unique_code)}</b> kode unik</div>`:''}
     <button type="button" id="cp" class="small">📋 Salin nominal</button></div>
    <div style="text-align:center"><img src="${esc(pay.qris_url)}" alt="QRIS" style="width:100%;max-width:300px;border:1px solid var(--line);border-radius:14px;background:#fff">
     <div class="small mut">${esc(pay.merchant)} · NMID ${esc(pay.nmid)}</div></div>
-   <div class="note">Masukkan nominal <b>PERSIS ${rp(pay.amount)}</b> saat membayar agar mudah dicocokkan admin.</div>
+   <div class="note">Masukkan nominal <b>PERSIS ${rp(pay.amount)}</b> saat membayar${pay.unique_code?' (kode unik adalah penanda transfer Anda, jangan dibulatkan)':''}. Nominal berbeda = bukti tidak lolos otomatis.</div>
    <ol class="small" style="padding-left:18px;margin:0 0 9px">${pay.steps.map(x=>`<li>${esc(x)}</li>`).join('')}</ol>
    <div>${itemsHtml(o.items)}</div>
    ${notify&&(notify.email_buyer===true)?`<div class="small ok">✉ Instruksi pembayaran juga dikirim ke ${esc(o.contact_email||'email Anda')}.</div>`:(notify&&notify.email_buyer===false?'<div class="small mut">Email instruksi belum terkirim (server email belum diatur) — gunakan layar ini.</div>':'')}
@@ -225,7 +226,7 @@ function payDlg(o,pay,notify){
       f.proof.value='';btn.disabled=false;btn.textContent='📤 Unggah & verifikasi';
       if(r.result==='paid'){show(`<div class="note" style="background:#15803d22;color:var(--ok)">✅ Pembayaran terverifikasi otomatis. Lisensi sudah aktif.</div>`);pup.classList.add('hide');setTimeout(()=>{S.cart=[];boot().then(()=>done('ok'))},1200)}
       else if(r.result==='short'){pup.classList.add('hide');
-        show(`<div class="note"><b>⚠ Nominal tidak sama.</b> Terbaca ${rp(r.amount_found)}, kurang dari total ${rp(r.total)}.<br>Apakah Anda sudah mentransfer <b>${rp(r.total)}</b> lewat QRIS?
+        show(`<div class="note"><b>⚠ Nominal tidak sama.</b> Terbaca ${rp(r.amount_found)}, kurang dari total ${rp(r.total)} (harus persis).<br>Apakah Anda sudah mentransfer <b>${rp(r.total)}</b> lewat QRIS?
           <div class="row"><button type="button" class="p" id="yes">Ya, sudah</button><button type="button" id="no">Belum</button></div></div>`);
         f.querySelector('#yes').onclick=()=>{show(`<div class="note">Baik. Mohon <b>unggah ulang</b> bukti transfer yang jelas (nominal, status berhasil, tanggal &amp; jam terlihat penuh). Ini kesempatan terakhir pemeriksaan otomatis; bila masih tidak cocok, admin akan memverifikasi manual.</div>`);pup.classList.remove('hide')};
         f.querySelector('#no').onclick=()=>{show(`<div class="note">Silakan transfer <b>${rp(r.total)}</b> lebih dulu lewat QRIS, lalu unggah buktinya.</div>`);pup.classList.remove('hide')}}

@@ -30,6 +30,7 @@ PERIODS = (6, 12, 24)
 FEAT = "feat:"                              # module_key lisensi fitur premium tenant = "feat:<kunci modul>", holder 'tenant', berjangka
 FEATURES = {"import_outline": {"label": "Impor outline dari dokumen/proyek lain", "price": 2_000_000, "months": 12,
                                "desc": "Salin outline (judul bab/sub-bab) dari dokumen lain atau proyek lain jadi dokumen laporan baru. Langganan 1 tahun untuk seluruh perusahaan."}}
+UNIQUE_BASE = int(os.environ.get("LICENSE_UNIQUE_BASE_IDR") or 0)   # tambahan tetap sebelum 4 digit kode unik (0 = hanya 4 digit)
 AUTO_MAX = int(os.environ.get("LICENSE_AUTO_MAX_IDR") or 1_000_000)   # pesanan di atas ini TIDAK diaktifkan otomatis oleh OCR -> wajib konfirmasi superadmin
 TPL = "tpl:"                                # module_key lisensi template = "tpl:<id template>"; scope 'copy' = KREDIT IMPOR (sekali pakai)
 TPL_PRICE_DEFAULT = 12_500                  # Rp per outline dokumen (satu pembayaran = satu kali impor); superadmin bisa ubah di cmspanel
@@ -91,6 +92,7 @@ def ensure(s) -> None:
                               ("cms_license_items", "discount_pct", f"{big} NULL"),
                               ("cms_license_orders", "contact_email", "VARCHAR(120) NULL" if not sq else "TEXT"),
                               ("cms_license_orders", "contact_phone", "VARCHAR(30) NULL" if not sq else "TEXT"),
+                              ("cms_license_orders", "unique_code", f"{big} NULL"), ("cms_license_orders", "subtotal", f"{big} NULL"),
                               ("cms_license_orders", "claimed_at", f"{dt} NULL"), ("cms_license_orders", "pay_method", "VARCHAR(12) NULL" if not sq else "TEXT"),
                               ("cms_license_orders", "verify_state", "VARCHAR(10) NULL" if not sq else "TEXT")]:
             try:
@@ -351,6 +353,22 @@ QRIS_MERCHANT = os.environ.get("CMS_QRIS_MERCHANT") or "SIPON LATIHAN SOAL"
 QRIS_NMID = os.environ.get("CMS_QRIS_NMID") or "ID1026529503546"
 
 
+def pick_unique_code(phone: str | None, subtotal: int, taken: set) -> tuple[int, str]:
+    """Kode unik pesanan (kunci pencocokan transfer QRIS statis): 4 digit terakhir nomor HP bila ada, selain itu 4 digit ACAK.
+    `taken` = total pesanan lain yang masih menunggu bayar; bila total hasilnya bentrok, dipakai angka acak yang bebas.
+    -> (kode, 'phone'|'random'); total yang dibayar = subtotal + UNIQUE_BASE + kode."""
+    import secrets
+    if phone and re.search(r"\d{4}$", str(phone)):
+        k = int(str(phone)[-4:])
+        if subtotal + UNIQUE_BASE + k not in taken:
+            return k, "phone"
+    for _ in range(200):
+        k = secrets.randbelow(10000)
+        if subtotal + UNIQUE_BASE + k not in taken:
+            return k, "random"
+    return secrets.randbelow(10000), "random"
+
+
 def order_code(oid: int) -> str:
     return f"LIC-{int(oid):05d}"
 
@@ -358,10 +376,13 @@ def order_code(oid: int) -> str:
 def payment_info(order: dict) -> dict:
     """Instruksi pembayaran. Saat ini QRIS statis (gambar yang sama dengan mobilegames); pay_method disiapkan agar kelak
     bisa diganti pembayaran otomatis (Midtrans / BRIAPI) tanpa mengubah alur pesanan."""
+    uc = int(order.get("unique_code") or 0)
     return {"method": order.get("pay_method") or "qris", "amount": order["total"], "order_code": order_code(order["id"]),
+            "subtotal": int(order["total"]) - uc, "unique_code": uc,
             "qris_url": "/store-assets/qris.jpg", "merchant": QRIS_MERCHANT, "nmid": QRIS_NMID,
             "steps": ["Buka aplikasi mobile banking / e-wallet yang mendukung QRIS.", "Pilih Scan / Bayar dan pindai kode QRIS di bawah.",
-                      f"Masukkan nominal PERSIS Rp {order['total']:,}".replace(",", ".") + " lalu bayar.",
+                      f"Masukkan nominal PERSIS Rp {order['total']:,}".replace(",", ".") + (f" (sudah termasuk kode unik Rp {uc:,})".replace(",", ".") if uc else "")
+                      + " lalu bayar. Nominal harus sama persis, jangan dibulatkan.",
                       "Simpan tangkapan layar bukti transfer (harus tampak nominal, status BERHASIL, tanggal & jam), lalu unggah di bawah.",
                       "Sistem membaca bukti otomatis (OCR); bila cocok, lisensi langsung aktif. Bila tidak cocok, admin memverifikasi manual."]}
 
@@ -392,7 +413,7 @@ def _ts(x):
 def submit_proof(s, oid: int, by: str, data: bytes, *, now: datetime | None = None, ocr=None) -> dict:
     """Unggah bukti QRIS -> OCR -> putusan. `ocr` (opsional) = fungsi png->teks (untuk uji). Hasil:
         {'result': 'paid'|'short'|'retry'|'manual', 'attempt', 'amount_found', 'total', 'reasons': [...], 'order': {...}}
-      paid   = nominal >= total + status berhasil + waktu cocok -> pesanan LUNAS & lisensi terbit (confirmed_by='sistem-OCR')
+      paid   = nominal PERSIS = total (termasuk kode unik) + status berhasil + waktu cocok -> pesanan LUNAS & lisensi terbit (confirmed_by='sistem-OCR')
       short  = unggahan ke-1, nominal terbaca < total (UI menanyakan "sudah transfer nominal total?" lalu minta unggah ulang)
       retry  = unggahan ke-1 gagal karena alasan lain (buram/status/waktu) -> unggah ulang
       manual = unggahan ke-2 masih gagal, bukti duplikat, atau OCR tak tersedia -> verify_state='manual', admin menghubungi pembeli."""
@@ -540,15 +561,21 @@ def create_order(s, buyer: dict, items: list[dict], htype: str, hid=None, *, pai
             lines.pop()
             continue
         seen.add(ident)
-    total = sum(l[2] for l in lines)
+    subtotal = sum(l[2] for l in lines)
+    ucode, usrc = None, None
     with s._tx() as c:
         hid = _check_holder(s, c, htype, hid)
+        if not paid:                                          # pesanan yang dibayar via QRIS: tambah kode unik (HP -> 4 digit terakhir, else acak)
+            taken = {int(r["total"]) for r in s._all(c, "SELECT total FROM cms_license_orders WHERE status='pending' AND buyer_id<>?", (buyer["id"],))}
+            ucode, usrc = pick_unique_code(ct["phone"], subtotal, taken)
+    total = subtotal + ((UNIQUE_BASE + ucode) if ucode is not None else 0)
+    with s._tx() as c:
         label = _holder_label(s, c, htype, hid)
         titles = {l[4]: _doc_title(s, c, l[4]) for l in lines if l[3] == "report"}
         cur = s._x(c, "INSERT INTO cms_license_orders(buyer_id, buyer_name, holder_type, holder_id, holder_label, status, total, payment_ref, "
-                      "note, created_at, contact_email, contact_phone, pay_method) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      "note, created_at, contact_email, contact_phone, pay_method, subtotal, unique_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (buyer["id"], buyer.get("username"), htype, hid, label, "pending", total, payment_ref[:120] or None, note[:255] or None, _s(_now()),
-                    ct["email"], ct["phone"], "qris"))
+                    ct["email"], ct["phone"], "qris", subtotal, (UNIQUE_BASE + ucode) if ucode is not None else None))
         oid = cur.lastrowid
         for k, m, p, sc, d, lp, dp in lines:
             s._x(c, "INSERT INTO cms_license_items(order_id, module_key, months, price, scope, doc_id, doc_title, list_price, discount_pct) "

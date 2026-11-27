@@ -31,7 +31,8 @@ OK_WORDS = re.compile(r"\b(berhasil|sukses|success(?:ful(?:ly)?)?|selesai|comple
 BAD_WORDS = re.compile(r"\b(gagal|failed?|failure|dibatalkan|batal|pending|menunggu|diproses|expired|kedaluwarsa|ditolak)\b", re.I)
 SKIP_LINE = re.compile(r"saldo|balance|biaya|admin|fee|kembalian|cashback|diskon|promo|poin|point", re.I)
 KEY_LINE = re.compile(r"nominal|total|jumlah|amount|bayar|transfer|tagihan", re.I)
-MONEY = re.compile(r"(?:\bRp|\bIDR|\bRP)\s*[.:]?\s*([0-9][0-9.,\s]{0,18}[0-9]|[0-9])", re.I)
+# spasi hanya boleh SESUDAH pemisah ("42. 500" salah baca OCR); spasi sebelum angka lain (mis. tanggal "42.500 01 Nov") memutus nominal
+MONEY = re.compile(r"(?:\bRp|\bIDR|\bRP)\s*[.:]?\s*([0-9](?:[0-9]|[.,]\s?[0-9]){0,18})", re.I)
 BARE = re.compile(r"(?<![\w.,])([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?)(?![\w])")
 REF = re.compile(r"(?:no\.?\s*(?:ref(?:erensi)?|transaksi|trx)|ref(?:erensi)?|id\s*transaksi|trx\s*id|rrn|reference)\s*(?:no\.?)?\s*[:#.\-]?\s*([A-Z0-9]{8,32})", re.I)
 TIME = re.compile(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?!\d)")
@@ -123,7 +124,8 @@ def parse(text: str) -> dict:
 
 def judge(p: dict, total: int, created: datetime, now: datetime) -> dict:
     """-> {'ok': bool, 'amount_ok', 'status_ok', 'time_ok', 'reasons': [..], 'tx_at': datetime|None}"""
-    amount_ok = p["amount"] is not None and p["amount"] >= total
+    # Nominal harus PERSIS sama dengan total (total memuat kode unik per pesanan = kunci pencocokan transfer QRIS).
+    amount_ok = p["amount"] is not None and p["amount"] == total
     status_ok = p["status"] == "ok"
     time_ok, tx_at = False, None
     lo, hi = created - SKEW, now + SKEW
@@ -141,7 +143,9 @@ def judge(p: dict, total: int, created: datetime, now: datetime) -> dict:
     if p["amount"] is None:
         why.append("nominal tidak terbaca")
     elif not amount_ok:
-        why.append(f"nominal terbaca Rp {p['amount']:,} kurang dari total Rp {total:,}".replace(",", "."))
+        why.append((f"nominal terbaca Rp {p['amount']:,} kurang dari total Rp {total:,}" if p["amount"] < total else
+                    f"nominal terbaca Rp {p['amount']:,} berbeda dari total Rp {total:,}").replace(",", ".") +
+                   ("" if p["amount"] < total else " (harus persis, termasuk kode unik)"))
     if not status_ok:
         why.append("status transaksi BERHASIL tidak terbaca" if p["status"] == "unknown" else "status transaksi bukan berhasil")
     if not time_ok:
