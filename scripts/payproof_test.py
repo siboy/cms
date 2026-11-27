@@ -164,7 +164,7 @@ if pp.available():
             break
     if f:
         y = 40
-        for ln in ["Transfer Berhasil", "Nominal Rp 42.500", "Saldo Rp 1.250.000", "01 Nov 2026, 14:32:05 WIB", "No. Referensi: 4412907733581", "Penerima SIPON LATIHAN SOAL"]:
+        for ln in ["Transfer Berhasil", "Nominal Rp 42.500", "Saldo Rp 1.250.000", "01 Nov 2026, 14:32:55 WIB", "No. Referensi: 4412907733581", "Penerima SIPON LATIHAN SOAL"]:
             d.text((40, y), ln, fill="black", font=f)
             y += 80
         b = io.BytesIO()
