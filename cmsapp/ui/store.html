@@ -168,7 +168,7 @@ $('#cgo').onclick=()=>{
   const m=document.createElement('div');m.className='mask';
   m.innerHTML=`<form class="dlg"><b>Checkout — langkah 1 dari 2: data kontak</b>
    <div>${S.cart.map((c,i)=>`<div class="small" style="display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:3px 0"><span>${esc(c.label)}</span><span>${c.list&&c.list!==c.price?`<s class="mut">${rp(c.list)}</s> `:''}<b>${rp(c.price)}</b> <button type="button" data-rm="${i}" class="d small">✕</button></span></div>`).join('')}
-     <div style="display:flex;justify-content:space-between;font-size:16px;margin-top:6px"><b>Total belanja</b><b>${rp(tot)}</b></div><div class="small mut">Di langkah berikutnya ditambah <b>kode unik</b> (4 digit terakhir nomor WhatsApp) sebagai penanda transfer QRIS Anda.</div></div>
+     <div style="display:flex;justify-content:space-between;font-size:16px;margin-top:6px"><b>Total belanja</b><b>${rp(tot)}</b></div><div class="small mut">Di langkah berikutnya ditambah <b>kode unik</b> (3–4 digit terakhir nomor WhatsApp; 3 digit untuk pesanan di bawah Rp100.000) sebagai penanda transfer QRIS Anda.</div></div>
    <div class="small mut">Untuk: <b>${esc(holdLabel())}</b></div>
    <div class="note" id="cNote">📣 Pastikan <b>nomor WhatsApp</b> dan <b>email</b> di bawah ini <b>aktif</b>. Instruksi pembayaran dikirim ke email, dan pemberitahuan aktivasi lisensi oleh admin dikirim lewat <b>email dan WhatsApp</b>.</div>
    <label>Nomor WhatsApp aktif<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="081234567890" value="${esc(d.me.phone_wa||'')}"></label>

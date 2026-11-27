@@ -31,6 +31,7 @@ FEAT = "feat:"                              # module_key lisensi fitur premium t
 FEATURES = {"import_outline": {"label": "Impor outline dari dokumen/proyek lain", "price": 2_000_000, "months": 12,
                                "desc": "Salin outline (judul bab/sub-bab) dari dokumen lain atau proyek lain jadi dokumen laporan baru. Langganan 1 tahun untuk seluruh perusahaan."}}
 UNIQUE_BASE = int(os.environ.get("LICENSE_UNIQUE_BASE_IDR") or 0)   # tambahan tetap sebelum 4 digit kode unik (0 = hanya 4 digit)
+UNIQUE_SMALL = int(os.environ.get("LICENSE_UNIQUE_SMALL_IDR") or 100_000)   # subtotal di bawah ini -> kode unik 3 digit (bukan 4)
 AUTO_MAX = int(os.environ.get("LICENSE_AUTO_MAX_IDR") or 1_000_000)   # pesanan di atas ini TIDAK diaktifkan otomatis oleh OCR -> wajib konfirmasi superadmin
 TPL = "tpl:"                                # module_key lisensi template = "tpl:<id template>"; scope 'copy' = KREDIT IMPOR (sekali pakai)
 TPL_PRICE_DEFAULT = 12_500                  # Rp per outline dokumen (satu pembayaran = satu kali impor); superadmin bisa ubah di cmspanel
@@ -354,19 +355,21 @@ QRIS_NMID = os.environ.get("CMS_QRIS_NMID") or "ID1026529503546"
 
 
 def pick_unique_code(phone: str | None, subtotal: int, taken: set) -> tuple[int, str]:
-    """Kode unik pesanan (kunci pencocokan transfer QRIS statis): 4 digit terakhir nomor HP bila ada, selain itu 4 digit ACAK.
+    """Kode unik pesanan (kunci pencocokan transfer QRIS statis): digit terakhir nomor HP bila ada, selain itu digit ACAK.
+    Panjang kode: 4 digit, tetapi 3 digit bila subtotal < UNIQUE_SMALL (pesanan kecil: kode jangan membengkakkan harga).
     `taken` = total pesanan lain yang masih menunggu bayar; bila total hasilnya bentrok, dipakai angka acak yang bebas.
     -> (kode, 'phone'|'random'); total yang dibayar = subtotal + UNIQUE_BASE + kode."""
     import secrets
-    if phone and re.search(r"\d{4}$", str(phone)):
-        k = int(str(phone)[-4:])
+    n = 3 if subtotal < UNIQUE_SMALL else 4
+    if phone and re.search(r"\d{%d}$" % n, str(phone)):
+        k = int(str(phone)[-n:])
         if subtotal + UNIQUE_BASE + k not in taken:
             return k, "phone"
     for _ in range(200):
-        k = secrets.randbelow(10000)
+        k = secrets.randbelow(10 ** n)
         if subtotal + UNIQUE_BASE + k not in taken:
             return k, "random"
-    return secrets.randbelow(10000), "random"
+    return secrets.randbelow(10 ** n), "random"
 
 
 def order_code(oid: int) -> str:

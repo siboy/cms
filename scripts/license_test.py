@@ -206,13 +206,17 @@ def main():
     last4 = int(CT["phone"].replace("+", "")[-4:]) if isinstance(CT, dict) and CT.get("phone") else None
     check(last4 is not None and od["unique_code"] == lic.UNIQUE_BASE + last4 and od["total"] == od["subtotal"] + od["unique_code"], f"total = subtotal + kode unik (4 digit terakhir HP {last4})")
     check(lic.payment_info(od)["unique_code"] == od["unique_code"] and lic.payment_info(od)["subtotal"] == od["subtotal"] and "kode unik" in " ".join(lic.payment_info(od)["steps"]), "instruksi bayar memuat rincian kode unik")
-    k, src = lic.pick_unique_code(None, 1000, set())
-    check(src == "random" and 0 <= k <= 9999, "tanpa HP -> kode acak 4 digit")
-    k, src = lic.pick_unique_code("6281234567890", 1000, set())
-    check((k, src) == (7890, "phone"), "dengan HP -> 4 digit terakhir")
-    k, src = lic.pick_unique_code("6281234567890", 1000, {1000 + lic.UNIQUE_BASE + 7890})
-    check(src == "random" and k != 7890 and (1000 + lic.UNIQUE_BASE + k) not in {1000 + lic.UNIQUE_BASE + 7890}, "total bentrok dgn pesanan lain -> pakai kode acak bebas")
-    check(len({lic.pick_unique_code(None, 1000, set())[0] for _ in range(30)}) > 5, "kode acak benar-benar bervariasi")
+    k, src = lic.pick_unique_code(None, 1_000_000, set())
+    check(src == "random" and 0 <= k <= 9999, "tanpa HP -> kode acak 4 digit (pesanan besar)")
+    k, src = lic.pick_unique_code("6281234567890", 1_000_000, set())
+    check((k, src) == (7890, "phone"), "pesanan >= Rp100.000 + HP -> 4 digit terakhir")
+    k, src = lic.pick_unique_code("6281234567890", 12_500, set())
+    check((k, src) == (890, "phone"), "pesanan kecil (< Rp100.000) + HP -> 3 digit terakhir (nilai tak membengkak)")
+    check(all(0 <= lic.pick_unique_code(None, 12_500, set())[0] <= 999 for _ in range(200)), "pesanan kecil tanpa HP -> kode acak 3 digit (maks 999)")
+    check(lic.pick_unique_code("6281234567890", 99_999, set())[0] == 890 and lic.pick_unique_code("6281234567890", 100_000, set())[0] == 7890, "batas tepat Rp100.000")
+    k, src = lic.pick_unique_code("6281234567890", 1_000_000, {1_000_000 + lic.UNIQUE_BASE + 7890})
+    check(src == "random" and k != 7890, "total bentrok dgn pesanan lain -> pakai kode acak bebas")
+    check(len({lic.pick_unique_code(None, 1_000_000, set())[0] for _ in range(30)}) > 5, "kode acak benar-benar bervariasi")
 
     check(c.post(f"/api/license/orders/{o2['id']}/cancel", headers=H(2)).get_json()["order"]["status"] == "cancelled", "pembeli bisa membatalkan pesanannya")
     for uid_ in (1, 2):
@@ -465,6 +469,7 @@ def main():
         bt = c.post("/api/license/orders", json={"contact": CT, "items": [{"module": tk, "scope": "copy"}, {"module": tk, "scope": "copy"}]}, headers=H(2))
         ob = bt.get_json()["order"]
         check(bt.status_code == 201 and ob["subtotal"] == 12500 and len(ob["items"]) == 1 and ob["items"][0]["scope"] == "copy" and ob["status"] == "pending", "pesanan template: Rp 12.500, 1 baris (duplikat dibuang), pending")
+        check(ob["unique_code"] is not None and ob["unique_code"] <= 999 and ob["total"] == 12500 + ob["unique_code"], f"pesanan kecil Rp12.500: kode unik 3 digit (total {ob['total']}), tidak membengkak")
         check(c.post("/api/license/orders", json={"contact": CT, "items": [{"module": "tpl:tidak-ada", "scope": "copy"}]}, headers=H(2)).status_code == 400, "template tak dikenal ditolak")
         check(c.post("/api/license/orders", json={"contact": CT, "items": [{"module": tk, "scope": "copy"}], "for": {"type": "tenant"}}, headers=H(2)).status_code == 403, "template tak bisa dibelikan untuk tenant/orang lain")
         check(c.post("/api/license/orders", json={"contact": CT, "items": [{"module": tk, "scope": "copy"}], "paid": True}, headers=H(1)).status_code == 403, "admin tenant tak bisa 'tandai lunas' pembelian template")
