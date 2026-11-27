@@ -386,7 +386,7 @@ def payment_info(order: dict) -> dict:
             "steps": ["Buka aplikasi mobile banking / e-wallet yang mendukung QRIS.", "Pilih Scan / Bayar dan pindai kode QRIS di bawah.",
                       f"Masukkan nominal PERSIS Rp {order['total']:,}".replace(",", ".") + (f" (sudah termasuk kode unik Rp {uc:,})".replace(",", ".") if uc else "")
                       + " lalu bayar. Nominal harus sama persis, jangan dibulatkan.",
-                      "Simpan tangkapan layar bukti transfer (harus tampak nominal, status BERHASIL, tanggal & jam), lalu unggah di bawah.",
+                      "Simpan tangkapan layar bukti transfer (harus tampak nominal, status BERHASIL, tanggal & jam, serta nama penerima/merchant), lalu unggah di bawah.",
                       "Sistem membaca bukti otomatis (OCR); bila cocok, lisensi langsung aktif. Bila tidak cocok, admin memverifikasi manual."]}
 
 
@@ -443,10 +443,13 @@ def submit_proof(s, oid: int, by: str, data: bytes, *, now: datetime | None = No
     with s._tx() as c:                                       # bukti yang sama (hash/ref) tak boleh dipakai pesanan lain
         dup = s._one(c, "SELECT order_id FROM cms_payment_proofs WHERE order_id<>? AND (sha256=? OR (ref_found IS NOT NULL AND ref_found=?)) LIMIT 1",
                      (oid, sha, p["ref"] or "-")) is not None
+        if not dup and p["amount"] is not None and j["tx_at"]:     # transaksi sama (nominal + waktu persis) tak boleh dipakai pesanan lain, walau tangkapan layarnya beda
+            dup = s._one(c, "SELECT order_id FROM cms_payment_proofs WHERE order_id<>? AND amount_found=? AND tx_at=? LIMIT 1",
+                         (oid, p["amount"], _s(j["tx_at"]))) is not None
     if not engine_ok:
         verdict, why = "manual", ["mesin OCR tidak tersedia"]
     elif dup:
-        verdict, why = "manual", ["bukti/nomor referensi yang sama sudah dipakai pada pesanan lain"]
+        verdict, why = "manual", ["bukti, nomor referensi, atau transaksi (nominal + waktu) yang sama sudah dipakai pada pesanan lain"]
     elif j["ok"] and int(o["total"]) > AUTO_MAX:
         verdict, why = "manual", [f"nominal besar (di atas Rp {AUTO_MAX:,}): bukti terbaca cocok, tetapi aktivasi wajib dikonfirmasi superadmin".replace(",", ".")]
     elif j["ok"]:

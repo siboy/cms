@@ -62,7 +62,7 @@ check(pp.judge(pp.parse(T1.replace("14:32:05", "14:17:00")), 42500, created, now
 check(not pp.judge(pp.parse(T1.replace("14:32:05", "15:59:00")), 42500, created, now)["ok"], "jam di masa depan")
 c2, n2 = datetime(2026, 11, 1, 23, 58), datetime(2026, 11, 2, 0, 6)
 check(pp.judge(pp.parse(T1.replace("01 Nov 2026, 14:32:05", "02 Nov 2026, 00:03:10")), 42500, c2, n2)["ok"], "lewat tengah malam")
-check(pp.judge(pp.parse("Berhasil Rp 42.500 01 Nov 2026"), 42500, created, now)["ok"], "tanpa jam: tanggal hari yg sama")
+check(pp.judge(pp.parse("Berhasil Rp 42.500 01 Nov 2026 Penerima SIPON LATIHAN SOAL"), 42500, created, now)["ok"], "tanpa jam: tanggal hari yg sama")
 check(not pp.judge(pp.parse(""), 42500, created, now)["ok"], "teks kosong")
 
 # ---- alur DB
@@ -110,15 +110,15 @@ except ValueError:
     check(True, "")
 # kurang -> short -> unggah ulang benar -> paid
 o2 = raw_order(60000, created)
-short = lambda _p: T1.replace("8837261550192", "7000000000001")  # noqa: E731  (42.500 < 60.000)
+short = lambda _p: T1.replace("14:32:05", "14:32:11").replace("8837261550192", "7000000000001")  # noqa: E731  (42.500 < 60.000)
 r = lic.submit_proof(s, o2, "u", png((250, 250, 250)), now=now, ocr=short)
 check(r["result"] == "short" and r["amount_found"] == 42500 and r["total"] == 60000 and r["order"]["status"] == "pending", f"short {r['result']}")
 r = lic.submit_proof(s, o2, "u", png((240, 240, 240)), now=now, ocr=lambda _p: T1.replace("42.500", "60.000").replace("8837261550192", "1111222233334"))
 check(r["result"] == "paid", f"ulang ok {r['result']}")
 # kurang dua kali -> manual
 o3 = raw_order(60000, created)
-lic.submit_proof(s, o3, "u", png((10, 20, 30)), now=now, ocr=lambda _p: T1.replace("8837261550192", "7000000000002"))
-r = lic.submit_proof(s, o3, "u", png((11, 20, 30)), now=now, ocr=lambda _p: T1.replace("8837261550192", "5555666677778"))
+lic.submit_proof(s, o3, "u", png((10, 20, 30)), now=now, ocr=lambda _p: T1.replace("14:32:05", "14:32:12").replace("8837261550192", "7000000000002"))
+r = lic.submit_proof(s, o3, "u", png((11, 20, 30)), now=now, ocr=lambda _p: T1.replace("14:32:05", "14:32:13").replace("8837261550192", "5555666677778"))
 check(r["result"] == "manual" and r["order"]["verify_state"] == "manual" and r["order"]["claimed_at"] and r["order"]["status"] == "pending", f"manual {r['result']}")
 try:
     lic.submit_proof(s, o3, "u", png((12, 20, 30)), now=now, ocr=good)
@@ -164,7 +164,7 @@ if pp.available():
             break
     if f:
         y = 40
-        for ln in ["Transfer Berhasil", "Nominal Rp 42.500", "Saldo Rp 1.250.000", "01 Nov 2026, 14:32:05 WIB", "No. Referensi: 4412907733581"]:
+        for ln in ["Transfer Berhasil", "Nominal Rp 42.500", "Saldo Rp 1.250.000", "01 Nov 2026, 14:32:05 WIB", "No. Referensi: 4412907733581", "Penerima SIPON LATIHAN SOAL"]:
             d.text((40, y), ln, fill="black", font=f)
             y += 80
         b = io.BytesIO()
@@ -175,4 +175,21 @@ if pp.available():
         print("OCR sungguhan: lulus")
 else:
     print("(tesseract tidak ada -> uji OCR sungguhan dilewati)")
+# ---- merchant penerima wajib (nama atau NMID) + cek duplikat transaksi (nominal + waktu)
+for nm, want in [("Penerima SIPON LATIHAN SOAL", True), ("To SIPON LATIHAN SOA", True), ("NMID ID1026529503546", True), ("Payment to WARUNG EMALIA", False),
+                 ("To BRAWIJAYA HOSPITAL SAWANG", False), ("LATIHAN SOAL", False), ("", False)]:
+    check(pp.find_merchant(nm) is want, f"merchant {nm!r} -> {want}")
+bca = "QRIS Payment Successful\n27 Nov 2026 07:10:06\nIDR 12,000.00\nPayment to WARUNG EMALIA\nAcquirer BRI\nRRN 262158093"
+jb = pp.judge(pp.parse(bca), 12000, datetime(2026, 11, 27, 7, 5), datetime(2026, 11, 27, 7, 12))
+check(not jb["ok"] and jb["merchant_ok"] is False and jb["amount_ok"] and jb["status_ok"] and jb["time_ok"] and "merchant" in " ".join(jb["reasons"]), "bukti BCA ke merchant lain: nominal/status/waktu cocok tapi DITOLAK (merchant)")
+jb2 = pp.judge(pp.parse(bca.replace("WARUNG EMALIA", "SIPON LATIHAN SOAL")), 12000, datetime(2026, 11, 27, 7, 5), datetime(2026, 11, 27, 7, 12))
+check(jb2["ok"] and jb2["merchant_ok"], "bukti BCA ke SIPON LATIHAN SOAL lolos")
+oM = raw_order(42500, created)
+r = lic.submit_proof(s, oM, "u", png((101, 102, 103)), now=now, ocr=lambda _p: T1.replace("14:32:05", "14:32:30").replace("SIPON LATIHAN SOAL", "WARUNG EMALIA").replace("8837261550192", "6100000000001"))
+check(r["result"] == "retry" and "merchant" in " ".join(r["reasons"]) and r["order"]["status"] == "pending", f"merchant salah -> unggah ulang {r['result']} {r['reasons']}")
+oA, oB = raw_order(42500, created), raw_order(42500, created)
+rA = lic.submit_proof(s, oA, "u", png((107, 7, 17)), now=now, ocr=lambda _p: T1.replace("14:32:05", "14:32:40").replace("8837261550192", "6200000000001"))
+check(rA["result"] == "paid", f"transaksi asli lolos {rA['result']}")
+rB = lic.submit_proof(s, oB, "u", png((108, 8, 18)), now=now, ocr=lambda _p: T1.replace("14:32:05", "14:32:40").replace("8837261550192", "6200000000999"))
+check(rB["result"] == "manual" and "nominal + waktu" in " ".join(rB["reasons"]) and rB["order"]["status"] == "pending", f"transaksi (nominal+waktu) sama, gambar & ref beda -> manual {rB['result']} {rB['reasons']}")
 print(f"payproof_test: {N} cek lulus")

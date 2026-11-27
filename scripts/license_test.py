@@ -566,7 +566,7 @@ def main():
     # OCR: nominal besar TIDAK diaktifkan otomatis walau bukti cocok
     ok_png = _io.BytesIO(); Image.new("RGB", (300, 200), (7, 7, 7)).save(ok_png, "PNG")
     now_ = lic._now()
-    txt = f"Transfer Berhasil\nNominal Rp {format(fod['total'], ',').replace(',', '.')}\n{now_.strftime('%d %b %Y, %H:%M:%S')} WIB\nNo. Referensi: 9000000000777"
+    txt = f"Transfer Berhasil\nNominal Rp {format(fod['total'], ',').replace(',', '.')}\n{now_.strftime('%d %b %Y, %H:%M:%S')} WIB\nNo. Referensi: 9000000000777\nPenerima SIPON LATIHAN SOAL"
     pr_ = lic.submit_proof(st, fod["id"], "admin", ok_png.getvalue(), now=now_, ocr=lambda _p: txt)
     check(pr_["result"] == "manual" and "nominal besar" in " ".join(pr_["reasons"]) and pr_["order"]["status"] == "pending" and pr_["order"]["verify_state"] == "manual", "bukti cocok TAPI nominal > batas otomatis -> wajib konfirmasi superadmin")
     check(not feat_on(), "OCR tidak mengaktifkan fitur bernilai besar")

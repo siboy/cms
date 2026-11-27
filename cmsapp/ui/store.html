@@ -209,7 +209,7 @@ function payDlg(o,pay,notify){
    ${notify&&(notify.email_buyer===true)?`<div class="small ok">✉ Instruksi pembayaran juga dikirim ke ${esc(o.contact_email||'email Anda')}.</div>`:(notify&&notify.email_buyer===false?'<div class="small mut">Email instruksi belum terkirim (server email belum diatur) — gunakan layar ini.</div>':'')}
    <div id="pst"></div>
    <div id="pup"><label>Unggah tangkapan layar bukti transfer QRIS<input name="proof" type="file" accept="image/*"></label>
-    <div class="small mut">Bukti harus memperlihatkan <b>nominal</b>, status <b>BERHASIL</b>, serta <b>tanggal &amp; jam</b> transaksi. Sistem membacanya otomatis (OCR).</div>
+    <div class="small mut">Bukti harus memperlihatkan <b>nominal</b>, status <b>BERHASIL</b>, <b>tanggal &amp; jam</b>, dan <b>nama penerima</b> (merchant) transaksi. Sistem membacanya otomatis (OCR).</div>
    <div class="row" style="justify-content:flex-end"><button type="button" id="x">Nanti saja</button><button class="p" id="up">📤 Unggah &amp; verifikasi</button></div></div><span class="err small" id="e"></span></form>`;
   document.body.append(m);const f=m.querySelector('form');
   m.querySelector('#x').onclick=()=>{m.remove();boot()};m.onclick=e=>{if(e.target===m)m.querySelector('#x').click()};
