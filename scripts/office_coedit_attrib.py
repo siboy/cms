@@ -33,11 +33,17 @@ async def main():
             st, _ = await api(C[u], "post", "/login", {"username": f"zz_uji_{u}", "password": PW[f"zz_uji_{u}"]}); assert st == 200
         st, j = await api(C["a"], "post", f"/docs/{DOC}/checkouts", {"root_id": I["hB"]}); CO = j["checkout"]["id"]; ok(st == 201, "A check-out BAB B")
         P = {}
-        for u in ("a", "b"):
+        async def open_ed(u):
             P[u] = await C[u].new_page(); P[u].on("dialog", lambda d: asyncio.create_task(d.accept()))
+            P[u].on("console", lambda m, u=u: print(f"   [{u}] console:", m.text[:140], flush=True) if m.type == "error" and "cloudflare" not in m.text else None)
             await P[u].goto(f"{BASE}/office/{CO}", wait_until="domcontentloaded")
             await P[u].wait_for_selector('iframe[name="frameEditor"]', timeout=90000)
-            await P[u].frame_locator('iframe[name="frameEditor"]').locator("#id_viewer_overlay").wait_for(state="visible", timeout=120000)
+            try:
+                await P[u].frame_locator('iframe[name="frameEditor"]').locator("#id_viewer_overlay").wait_for(state="visible", timeout=120000)
+            except Exception:
+                print(f"   [{u}] editor tak termuat; frames:", [f.url[:80] for f in P[u].frames], "| st:", (await P[u].inner_text("#st")).strip()[:80], flush=True)
+                await P[u].screenshot(path=f"{D}/out/gagal_{u}.png"); raise
+        await asyncio.gather(open_ed("a"), open_ed("b"))
         await asyncio.sleep(3)
         fr = {u: P[u].frame_locator('iframe[name="frameEditor"]') for u in P}
         async def focus(u): await fr[u].locator("#id_viewer_overlay").click(position={"x": 400, "y": 250}); await asyncio.sleep(0.3)
@@ -76,7 +82,8 @@ async def main():
         ok("zA3" in det or "zB4" in det or "zB1" in det or "zA1" in det, "rincian terbuka: teks yang ditambahkan terlihat")
         ok(await pg.locator("#chlist ins.dfi").count() > 0, "ada teks tambahan bertanda (ins)")
         await pg.select_option("#chauth", "zz_uji_a"); await asyncio.sleep(0.5)
-        ok(("zz_uji_b" not in (await pg.inner_text("#chlist")).split("👤")[1]) if (await pg.inner_text("#chlist")).count("👤") else True, "filter penyunting bekerja")
+        ft = await pg.inner_text("#chlist")
+        ok(re.search(r"👤 zz_uji_b\s*\n", ft) is None and "zz_uji_a" in ft, "filter penyunting: gabungan B-saja tersembunyi; gabungan yang memuat A (termasuk 'A, B') tetap tampil")
         await P["a"].click("#bfin")
         try: await P["a"].wait_for_url("**/?doc=*", timeout=90000); ok(True, "A: Selesai")
         except Exception: ok(False, "A: Selesai")
