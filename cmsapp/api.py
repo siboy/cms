@@ -60,7 +60,7 @@ def jattr(bid: int, a0: dict, label: str, doc_id: int):
 
 
 LOG_ACTIONS = {"block": "block.edit", "insert": "block.insert", "delete": "block.delete",
-               "move": "block.move", "comment": "comment"}
+               "move": "block.move", "comment": "comment", "checkout": "doc.checkout"}
 
 
 def emit(doc_id: int, etype: str, extra_ch=(), force_global=False, log_summary: str = "", log_action: str = None,

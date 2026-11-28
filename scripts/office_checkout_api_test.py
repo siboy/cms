@@ -43,7 +43,8 @@ EV = []
 realtime.publish = lambda r, doc, etype, payload: EV.append((etype, payload.get("co"))) or 1
 api.realtime.publish = realtime.publish
 s.effective_pic = lambda doc_id, bid: ([{"user_id": 2, "username": "pic", "scope": "x"}], "x")   # hanya 'pic' PIC
-s.log_activity = lambda *a, **k: None
+LOGS = []
+s.log_activity = lambda *a, **k: LOGS.append((a, k))
 s.pic_map = lambda doc_id: {}
 def cli(uid):
     c = app.test_client()
@@ -148,6 +149,11 @@ ok(s.get_checkout(CO3)["status"] == "merged", "check-out selesai")
 r = pic.post(f"/api/docs/{D}/journal/undo", json={}, headers=H)
 ok(r.status_code == 200 and s.get_block(I["b1"])["text"] == ORIG, f"urungkan merge lewat jurnal ({r.status_code})")
 r = up(pic); ok(r.status_code == 404, "check-out sudah selesai -> 404")
+
+print("8. audit log aktivitas")
+acts = [a[1] if len(a) > 1 else k.get("action") for a, k in LOGS]
+ok("doc.checkout" in acts, f"check-out/lepas tercatat di log aktivitas ({sorted(set(x for x in acts if x))[:6]})")
+ok("doc.office_merge" in acts, "gabung hasil Office tercatat di log aktivitas")
 
 print(f"\n{N[0]} lulus, {N[1]} gagal")
 sys.exit(1 if N[1] else 0)
