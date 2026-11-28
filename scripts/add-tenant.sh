@@ -61,6 +61,14 @@ if [ ! -f "$DEST/.env" ]; then
     echo "CMS_SECRET_KEY=$(openssl rand -hex 32)"
     echo "# SMTP opsional: CMS_SMTP_HOST= CMS_SMTP_USER= CMS_SMTP_PASS= CMS_SMTP_FROM="
   } > "$DEST/.env"
+  # Email platform bawaan (SMTP + penerima operator): salin dari $BASE/_shared/mail.env (di LUAR repo, chmod 600; berisi
+  # CMS_SMTP_HOST/PORT/TLS/USER/PASS/FROM dan CMS_OPERATOR_EMAIL). Tanpa berkas itu, SMTP dibiarkan kosong.
+  if [ -f "$BASE/_shared/mail.env" ]; then
+    { echo "# email platform (disalin dari _shared/mail.env)"; grep -E '^CMS_(SMTP_(HOST|PORT|TLS|USER|PASS|FROM)|OPERATOR_EMAIL)=' "$BASE/_shared/mail.env"; } >> "$DEST/.env"
+    echo "[OK] SMTP + email operator bawaan disalin dari _shared/mail.env"
+  else
+    echo "[INFO] $BASE/_shared/mail.env tidak ada -> SMTP kosong (isi lewat scripts/set-smtp.sh)"
+  fi
   echo "[OK] .env baru: $DEST/.env (chmod 600, sandi acak)"
 else
   echo "[OK] .env sudah ada, tidak diubah"

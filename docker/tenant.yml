@@ -86,6 +86,7 @@ services:
       CMS_SMTP_PASS: ${CMS_SMTP_PASS:-}
       CMS_SMTP_FROM: ${CMS_SMTP_FROM:-}
       CMS_SMTP_TLS: ${CMS_SMTP_TLS:-1}
+      CMS_OPERATOR_EMAIL: ${CMS_OPERATOR_EMAIL:-}          # penerima email pesanan baru/verifikasi manual (operator platform)
       CMS_NAS_HOST: ${CMS_NAS_HOST:-}                # halaman /data-desa: NAS Synology berisi data Kemendagri (kosong = fitur nonaktif)
       CMS_NAS_USER: ${CMS_NAS_USER:-}
       CMS_NAS_PASS: ${CMS_NAS_PASS:-}
