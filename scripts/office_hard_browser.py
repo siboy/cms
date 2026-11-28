@@ -42,7 +42,12 @@ async def open_editor(ctx, co, timeout=90, tag=""):
         return pg, None
 async def type_in(pg, para, text, key="End"):
     fr = pg.frame_locator('iframe[name="frameEditor"]')
-    await fr.locator("#id_viewer_overlay").click(position={"x": 400, "y": 250}); await asyncio.sleep(0.3)
+    for attempt in range(3):                         # 10 browser sekaligus di satu mesin: klik bisa lambat -> ulangi, jangan menuduh sistem
+        try: await fr.locator("#id_viewer_overlay").click(position={"x": 400, "y": 250}, timeout=45000, force=True); break
+        except Exception:
+            if attempt == 2: raise
+            await asyncio.sleep(2)
+    await asyncio.sleep(0.3)
     await pg.keyboard.press("Control+Home")
     for _ in range(para): await pg.keyboard.press("ArrowDown")
     await pg.keyboard.press(key); await pg.keyboard.type(text, delay=50)
