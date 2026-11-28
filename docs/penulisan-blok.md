@@ -11,7 +11,7 @@ Disusun 2026-11-28 dari pembacaan kode, diperbarui setelah audit (komit 4b5908a;
 ## Alur edit satu blok
 1. UI `POST /blocks/<id>/lock` -> `RedisLocks.acquire` (SET NX EX, TTL 15 mnt; heartbeat UI memperpanjang). Dipegang orang lain -> LockedError -> 423.
 2. Editor contentEditable (atau teks mentah); draf localStorage tiap 3 dtk (`cmsdraft:`), dipangkas 7 hari. Ctrl+Enter simpan.
-3. `PATCH /blocks/<id>` {text, version}; wajib header `X-CMS: 1` utk semua non-GET.
+3. `PATCH /blocks/<id>` {text, version}; `version` WAJIB utk ubah text/data (juga `?version=` pada DELETE blok/outline); wajib header `X-CMS: 1` utk semua non-GET.
 4. Server: login aktif -> `_doc_guard` (dokumen tak terlihat = 404, bukan 403) -> `auth.can_edit` (403) -> `BlockStore._mutate`: cek lock, cek versi (409 ConflictError), snapshot history, `version+1` (UPDATE ... WHERE version=?).
 5. `emit()` publish Redis (log 500 event utk replay `Last-Event-ID`), catat activity + jurnal undo/redo (`jrec`/`jattr`).
 6. Klien lain: SSE event block/lock/unlock/insert/delete/move/pic -> `refreshBlock` / `loadOutline` / `reloadSoon`.
@@ -36,10 +36,11 @@ Disusun 2026-11-28 dari pembacaan kode, diperbarui setelah audit (komit 4b5908a;
 - Template `/templates` -> `create_document_from_outline`: heading kosong + petunjuk + tabel isian; izin `template_use`.
 - Ekspor DOCX: `export.py` + `worker.py` (antrean), builder `utils/docx_build.py`, cache per fingerprint.
 
-## Status audit 2026-11-28 (komit 4b5908a, deploy chp/cms/utama; uji live ca3078a)
+## Status audit 2026-11-28 (SEMUA 9 temuan selesai; deploy chp/cms/utama di komit acdf463, uji live 31 cek lolos)
 DIPERBAIKI: (1) `move_subtree`/`move_blocks_after` atomik (`_move_many`, satu transaksi, lock diperiksa dulu; dulu bisa menyisakan blok di bab lain); (2) hapus heading ikut menghapus isinya, jurnal `delete` memuat `ids` (undo/redo satu transaksi); (3) DELETE heading butuh `outline_manage`, tombol Hapus heading di UI hanya utk pengelola outline + peringatan di dialog; (4) data istimewa dijaga (di atas); (5) `/shared/*` (blok + outline) disaring `filter_public` (hidden + petunjuk template) atas dokumen utuh.
-BELUM (bug kecil): PATCH/DELETE tanpa `version` melewati cek konflik; `add_table` 500 bila `rows` berisi non-list; `DELETE /lock` selalu menyiarkan `unlock`; SSE tak disaring utk `doc_view_assigned_only` (id blok & nama pelaku, bukan isi).
-Uji: `scripts/blockfix_test.py` (SQLite, 33 cek, jalan di mana saja) dan `scripts/blockfix_live_test.py` (26 cek di container tenant, `CMS_LIVE_TEST=1`, membersihkan data uji). Tanpa perbaikan, kode lama gagal di uji 1.
+DIPERBAIKI juga (bug kecil, komit acdf463): (6) `PATCH /blocks` yang mengubah text/data dan `DELETE /blocks`, `/outline` WAJIB `version` (400 bila tak ada; ubah atribut status/jenis tanpa versi tetap boleh); (7) `add_table` menolak `rows` bukan matriks dgn 400 (dulu 500); (8) `unlock_block`/`RedisLocks.release` mengembalikan bool, event `unlock` hanya disiarkan bila lock benar-benar dilepas; (9) SSE `/events` disaring `api._SseFilter` utk pengguna `doc_view_assigned_only` (live + replay; cache 5 dtk; event `pic` utk dirinya lolos).
+Tidak ada temuan terbuka dari audit ini.
+Uji: `scripts/blockfix_test.py` (SQLite, 61 cek, jalan di mana saja), `scripts/journal_test.py` (96 cek, undo/redo; hapus blok kini wajib `?version`) dan `scripts/blockfix_live_test.py` (31 cek di container tenant, `CMS_LIVE_TEST=1`, termasuk uji SSE pengguna `eksternal`; membersihkan data uji). Tanpa perbaikan, kode lama gagal di uji 1.
 
 ## Jebakan
 - Lock disimpan di Redis, bukan DB (kolom locked_by hanya fallback SQLite). Redis mati = tak bisa edit.
