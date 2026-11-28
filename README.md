@@ -84,6 +84,22 @@ lihat grafik historis per semester, peta choropleth anak-wilayah, lalu **proyeks
 - **API**: `/api/kd/{meta,regions,search,series,annual,children_values,geojson,baselines,formula/check,project,model,formulas,calc,sim/info,sim/run}` (login wajib).
 - **Uji**: `/root/venv/bin/python scripts/kd_test.py` (parquet sintetis berlayout NAS; tanpa NAS/DB).
 
+## Penulisan laporan per blok (editor kolaboratif) — alur & izin
+
+Dokumen = deretan **blok** (`cms_blocks`: heading H1–H4, paragraph, list_item, table, image, caption, note) berurutan lewat kolom `seq`;
+outline = blok `heading`. Satu blok disunting satu orang pada satu waktu (lock Redis), disimpan dengan kontrol versi, lalu disiarkan real-time (SSE).
+
+![Alur menyunting satu blok](docs/img/alur-edit-blok.svg)
+
+Siapa boleh mengedit ditentukan **izin fitur** (grup/pengguna, `cmsapp/auth.py: PERMISSIONS`) dan **penugasan PIC** per heading/tabel/gambar
+(`cms_assign`, berjenjang: penugasan paling dalam menang atas warisan dari bab di atasnya):
+
+![Siapa boleh mengedit sebuah blok](docs/img/alur-izin-blok.svg)
+
+Ringkasan izin: `block_edit_all` (semua blok) · `block_edit_assigned` (hanya bagian PIC-nya) · `chapter_create` (H1) · `outline_manage` (tambah/hapus/pindah/sembunyikan heading)
+· `pic_assign` · `doc_view_assigned_only` (bagian lain disembunyikan total) · `doc_view_all` (lintas divisi). Catatan lengkap kode, endpoint, dan jebakan:
+`~/.claude/knowledge/cms-penulisan-blok.md` (di mesin pengembang) — peta kode di `PROGRESS.md` §2.
+
 ## Template laporan AMDAL / UKL-UPL (`/templates`) — outline per jenis kegiatan, salin jadi dokumen
 
 Halaman terpisah (tombol **📑 Template** di header; juga di menu proyek → "Buat dari template…"). Pengguna mengetik kata kunci
