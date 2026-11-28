@@ -1,6 +1,6 @@
 # Rencana: mode penulisan hybrid — Blok ⇄ Office online (OnlyOffice) per bagian
 
-Status: **Fase 0-3 selesai di kode (2026-11-28, belum di-commit/deploy; uji browser/WebSocket belum)** — lihat bagian 11. Semula rencana tanpa kode. Disusun 2026-11-28 dari pembacaan kode komit `a7ef85b`. Kerangka editor saat ini: lihat `docs/penulisan-blok.md`.
+Status: **Fase 0-3 selesai & terpasang di tenant cms (2026-11-28); DS bersama `office-shared` + rute `office.sdrive.team`; uji browser/WebSocket belum — daftar TODO terkini di PROGRESS.md §8** — lihat bagian 11. Semula rencana tanpa kode. Disusun 2026-11-28 dari pembacaan kode komit `a7ef85b`. Kerangka editor saat ini: lihat `docs/penulisan-blok.md`.
 
 ## 1. Jawaban singkat: bisa, dengan satu syarat
 - **Bisa**: satu orang menyunting lewat editor blok (bab lain), orang lain menyunting **satu bagian (H1 atau heading mana pun + seluruh sub-heading di bawahnya)** lewat OnlyOffice. Kedua cara bekerja di dokumen yang sama dan hasilnya tetap blok di database (komentar, PIC, riwayat, ekspor DOCX tetap jalan).
