@@ -254,10 +254,10 @@ function toolsHtml(n){return (n.tools||[]).length?`<div class="tl">🧮 <b>Terka
 function blocksHtml(n){
   const g=n.g?`<div class="g">💡 ${esc(n.g)}${n.gc?`<span class="gc"><b>Untuk jenis kegiatan ini:</b> ${esc(n.gc)}</span>`:''}</div>`:'';
   const bl=(n.b||[]).map(b=>{
-    if(b.k==='p')return `<div class="bp">${esc(b.t)} <span class="sh">· teks baku ${b.s}%</span></div>`;
-    if(b.k==='kv')return `<div class="cap">Tabel isian <span class="sh">· ${b.s}%</span></div><table>${b.labels.map((l,i)=>`<tr><td>${i+1}.</td><td>${esc(l)}</td><td>:</td><td></td></tr>`).join('')}</table>`;
+    if(b.k==='p')return `<div class="bp">${esc(b.t)} <span class="sh">· ${b.src==='contoh'?'contoh dari 1 dokumen':'teks baku'} ${b.s}%</span></div>`;
+    if(b.k==='kv')return `<div class="cap">Tabel isian <span class="sh">· ${b.s}%</span></div><table>${b.rows?b.rows.map((l,i)=>`<tr><td>${i+1}.</td><td>${esc(l[0])}</td><td>:</td><td>${esc(l[1])}</td></tr>`).join(''):b.labels.map((l,i)=>`<tr><td>${i+1}.</td><td>${esc(l)}</td><td>:</td><td></td></tr>`).join('')}</table>`;
     return `${b.cap?`<div class="cap">Tabel: ${esc(b.cap)} <span class="sh">· ${b.s}%</span></div>`:`<div class="cap">Kerangka tabel <span class="sh">· ${b.s}%</span></div>`}
-      <table>${b.h.map(r=>`<tr>${r.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>`).join('')}<tr>${b.h[0].map(()=>'<td></td>').join('')}</tr></table>`;
+      <table>${b.h.map(r=>`<tr>${r.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>`).join('')}${(b.r&&b.r.length)?b.r.map(r=>`<tr>${b.h[0].map((_,i)=>`<td>${esc(r[i]||'')}</td>`).join('')}</tr>`).join(''):`<tr>${b.h[0].map(()=>'<td></td>').join('')}</tr>`}</table>`;
   }).join('');
   return g+bl+htHtml(n)+toolsHtml(n)||'<span class="mut">Belum ada petunjuk atau contoh isi untuk bagian ini.</span>';
 }

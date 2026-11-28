@@ -2009,11 +2009,19 @@ class BlockStore:
                 if k == "p":
                     last = self.insert_block(doc_id, last, "paragraph", esc_markup(b["t"]), user=user)
                 elif k == "kv":
-                    rows = [[f"{i}.", esc_markup(lb), ":", ""] for i, lb in enumerate(b["labels"], 1)]
+                    if b.get("rows"):                    # katalog v2: label + nilai contoh
+                        rows = [[f"{i}.", esc_markup(lb), ":", esc_markup(val)] for i, (lb, val) in enumerate(b["rows"], 1)]
+                    else:
+                        rows = [[f"{i}.", esc_markup(lb), ":", ""] for i, lb in enumerate(b["labels"], 1)]
                     last = self.add_table(doc_id, last, rows, header=False, user=user)[-1]
                 elif k == "t":
                     hdr = [[esc_markup(c) for c in r] for r in b["h"]]
-                    rows = hdr + [[""] * len(hdr[0]) for _ in range(2)]
+                    w = len(hdr[0])
+                    if b.get("r"):                       # katalog v2: baris contoh (dipotong/ditambal ke lebar header)
+                        body = [[esc_markup(c) for c in (r + [""] * w)[:w]] for r in b["r"]]
+                    else:
+                        body = [[""] * w for _ in range(2)]
+                    rows = hdr + body
                     last = self.add_table(doc_id, last, rows, header=True,
                                           caption=esc_markup(b["cap"]) if b.get("cap") else None, user=user)[-1]
         return doc_id

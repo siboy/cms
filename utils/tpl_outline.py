@@ -110,7 +110,7 @@ def _style_level(sid: str | None, styles: dict, _depth=0) -> int:
     return _style_level(bo, styles, _depth + 1)
 
 
-def _events(zf: zipfile.ZipFile) -> Iterator[tuple]:
+def _events(zf: zipfile.ZipFile, rows_max: int = 40, cell_max: int = 90) -> Iterator[tuple]:
     """Aliran peristiwa badan dokumen (streaming):
          ("p", styleId|None, outlineLvl|None, teks)   paragraf di luar tabel & kotak teks
          ("t", [baris awal tabel: [teks sel,...]], jumlah_baris)   tabel tingkat atas (tabel bersarang diabaikan)"""
@@ -158,8 +158,8 @@ def _events(zf: zipfile.ZipFile) -> Iterator[tuple]:
                 cur_row.append(re.sub(r"\s+", " ", " ".join(x for x in cell if x)).strip())
             elif tag == f"{{{W}}}tr" and tbl == 1:
                 nrows += 1
-                if len(rows) < 40:
-                    rows.append([c[:90] for c in cur_row])
+                if len(rows) < rows_max:
+                    rows.append([c[:cell_max] for c in cur_row])
             elif tag == _TBL:
                 if tbl == 1:
                     yield "t", rows, nrows
@@ -196,12 +196,15 @@ def _heading_levels(paras: list, styles: dict) -> list[int]:
     return lv
 
 
-def extract_content(path_or_file, max_para: int = 1200, max_items: int = 4000) -> list[dict]:
+def extract_content(path_or_file, max_para: int = 1200, max_items: int = 4000, full: bool = False) -> list[dict]:
     """Isi dokumen berurutan: {"k":"h","l","t"} heading bersih | {"k":"p","t"} paragraf | {"k":"t","h":[baris header],"n":jml baris}.
-    Paragraf/tabel hanya dicatat di bawah heading yang dipertahankan (bagian Daftar Isi, sampul, dsb. dibuang)."""
+    Paragraf/tabel hanya dicatat di bawah heading yang dipertahankan (bagian Daftar Isi, sampul, dsb. dibuang).
+    full=True (katalog v2): tabel/isian juga membawa "rows" (baris isi, maks 60 x 200 huruf/sel) dan paragraf boleh sampai 3000 huruf."""
+    if full:
+        max_para = max(max_para, 3000)
     with zipfile.ZipFile(path_or_file) as zf:
         styles = _style_table(zf)
-        events = list(_events(zf))
+        events = list(_events(zf, 60, 200) if full else _events(zf))
     paras = [(e[1], e[2], e[3]) for e in events if e[0] == "p"]
     levels = iter(_heading_levels(paras, styles))
     out: list[dict] = []
@@ -233,11 +236,11 @@ def extract_content(path_or_file, max_para: int = 1200, max_items: int = 4000) -
         elif live and len(out) < max_items:
             labels = _kv_labels(e[1])
             if labels:
-                out.append({"k": "kv", "labels": labels, "n": e[2], "cap": pending_cap})
+                out.append({"k": "kv", "labels": labels, "n": e[2], "cap": pending_cap, **({"rows": e[1]} if full else {})})
             else:
                 hdr = _table_header(e[1])
                 if hdr:
-                    out.append({"k": "t", "h": hdr, "n": e[2], "cap": pending_cap})
+                    out.append({"k": "t", "h": hdr, "n": e[2], "cap": pending_cap, **({"rows": e[1]} if full else {})})
             pending_cap = ""
     return out
 
