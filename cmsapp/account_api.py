@@ -5,6 +5,7 @@ Aktivasi tenant perusahaan (membuat stack Docker) HANYA oleh operator platform d
 membuat tenant atau menandai lunas. Pembayaran memakai alur Toko yang sudah ada (QRIS + OCR) lewat /store?pay=<id>."""
 from __future__ import annotations
 
+import hmac
 import os
 from html import escape
 
@@ -56,8 +57,17 @@ def _smtp_ready() -> bool:
     return bool(current_app.config.get("SMTP_HOST"))
 
 
+def _hub_ok() -> bool:
+    """Pendaftaran mandiri HANYA lewat pintu apex (hub nginx). Bila env CMS_HUB_KEY diisi, rute pendaftaran mewajibkan header
+    X-Hub-Key yang sama (dipasang hub; klien luar tak punya rahasianya). Kosong = perilaku lama (tanpa gerbang)."""
+    key = (os.environ.get("CMS_HUB_KEY") or "").strip()
+    if not key:
+        return True
+    return hmac.compare_digest(request.headers.get("X-Hub-Key", "").encode(), key.encode())
+
+
 def _register_enabled() -> bool:
-    return acc.self_register_on()
+    return acc.self_register_on() and _hub_ok()
 
 
 def _page(name: str):
@@ -86,6 +96,8 @@ def register_page():
 
 @bp.get("/api/auth/register-info")
 def register_info():
+    if not _hub_ok():
+        return jsonify(enabled=False)                  # akses langsung ke host tenant (bukan lewat hub): tidak ada info pendaftaran
     on = _register_enabled()
     return jsonify(enabled=on, mail_ready=_smtp_ready(), purposes=[{"key": k, "label": v} for k, v in acc.PURPOSES.items()],
                    corp={"price": acc.CORP_PRICE, "list": acc.CORP_LIST, "discount_pct": acc.CORP_DISCOUNT, "months": acc.CORP_MONTHS}, seat=acc.seat_prices())

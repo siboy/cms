@@ -78,6 +78,7 @@ services:
       CMS_TPL_DEMO: ${CMS_TPL_DEMO:-}                  # id template yang bisa dipratinjau gratis (kosong = bawaan kode: ka-umum,ukl_upl-pertambangan,andal-pertambangan)
       CMS_SIGNUP_URL: ${CMS_SIGNUP_URL:-}               # tautan daftar mandiri di email undangan proyek (kosong = <BASE_URL>/register)
       CMS_SELF_REGISTER: ${CMS_SELF_REGISTER:-0}       # 1 = halaman /register dibuka (tenant akun MANDIRI, mis. cms); diatur OPERATOR
+      CMS_HUB_KEY: ${CMS_HUB_KEY:-}                      # rahasia bersama dgn hub: rute pendaftaran hanya lewat apex (kosong = tanpa gerbang)
       CMS_SEAT_BILLING: ${CMS_SEAT_BILLING:-0}         # 1 = tiap akun wajib punya langganan akun aktif (tenant PERUSAHAAN hasil kode perusahaan)
       CMS_RESERVED_CODES: ${CMS_RESERVED_CODES:-}      # kode perusahaan terlarang tambahan (koma), mis. slug tenant yang sudah ada
       CMS_COOKIE_SECURE: ${CMS_COOKIE_SECURE:-1}    # 1: wajib HTTPS (di belakang nginx+cert)

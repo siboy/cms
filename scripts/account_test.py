@@ -214,6 +214,26 @@ def main():
     check(anon.get("/register").status_code == 404 and anon.post("/api/auth/register", json={}, headers=H).status_code == 404, "pendaftaran bisa ditutup per tenant")
     os.environ["CMS_SELF_REGISTER"] = "1"
 
+    # gerbang kunci hub: pendaftaran hanya lewat apex (hub menambahkan X-Hub-Key); akses langsung ke host tenant ditolak
+    os.environ["CMS_HUB_KEY"] = "k" * 40
+    HK = {**H, "X-Hub-Key": "k" * 40}
+    for hdr, ket in (({}, "tanpa header"), ({"X-Hub-Key": "salah"}, "kunci salah"), ({"X-Hub-Key": "k" * 39}, "kunci hampir benar")):
+        h2 = {**H, **hdr}
+        check(anon.get("/register", headers=h2).status_code == 404, f"hub-key: /register {ket} -> 404")
+        check(anon.post("/api/auth/register", json={"name": "Z"}, headers=h2).status_code == 404, f"hub-key: register {ket} -> 404")
+        ri = anon.get("/api/auth/register-info", headers=h2).get_json()
+        check(ri == {"enabled": False}, f"hub-key: register-info {ket} tidak membocorkan harga/tujuan")
+    check(anon.get("/register", headers=HK).status_code == 200, "hub-key: /register dgn kunci benar -> halaman")
+    ri = anon.get("/api/auth/register-info", headers=HK).get_json()
+    check(ri["enabled"] and len(ri["purposes"]) == 5, "hub-key: register-info dgn kunci benar normal")
+    check(anon.post("/api/auth/register", json={"name": "Z"}, headers=HK).status_code != 404, "hub-key: register dgn kunci benar sampai ke validasi")
+    check(anon.get("/api/auth/confirm-registration?token=x").status_code == 200, "hub-key: tautan konfirmasi email tetap jalan langsung (tanpa kunci)")
+    os.environ["CMS_SELF_REGISTER"] = "0"
+    check(anon.get("/register", headers=HK).status_code == 404, "hub-key: saklar tenant 0 tetap menutup meski kunci benar")
+    os.environ["CMS_SELF_REGISTER"] = "1"
+    del os.environ["CMS_HUB_KEY"]
+    check(anon.get("/register").status_code == 200, "tanpa CMS_HUB_KEY perilaku lama (tak digerbang)")
+
     def login(ident, pw="rahasia123"):
         c = app.test_client()
         r = c.post("/api/login", json={"username": ident, "password": pw}, headers=H)
