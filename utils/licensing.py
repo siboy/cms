@@ -350,7 +350,7 @@ def validate_contact(contact: dict | None) -> dict:
     return {"email": normalize_email(c.get("email")), "phone": normalize_phone(c.get("phone"))}
 
 
-QRIS_MERCHANT = os.environ.get("CMS_QRIS_MERCHANT") or "SIPON LATIHAN SOAL"
+QRIS_MERCHANT = os.environ.get("CMS_QRIS_MERCHANT") or "SIPON SUMO SETU, DIGITAL"
 QRIS_NMID = os.environ.get("CMS_QRIS_NMID") or "ID1026529503546"
 
 

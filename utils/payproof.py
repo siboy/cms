@@ -121,27 +121,34 @@ def find_ref(text: str) -> str | None:
 
 # ------------------------------------------------------------------------------------------------ merchant penerima
 # Bukti harus menunjukkan dana masuk ke merchant QRIS KITA (nama merchant atau NMID tampak di bukti). Dimatikan: PAY_REQUIRE_MERCHANT=0.
-MERCHANT_NAME = (os.environ.get("PAY_MERCHANT_NAME") or os.environ.get("CMS_QRIS_MERCHANT") or "SIPON LATIHAN SOAL").strip()
+MERCHANT_NAME = (os.environ.get("PAY_MERCHANT_NAME") or os.environ.get("CMS_QRIS_MERCHANT") or "SIPON SUMO SETU, DIGITAL|SIPON LATIHAN SOAL").strip()   # beberapa nama dipisah "|" (nama lama tetap diterima selama bank masih menampilkannya)
 MERCHANT_NMID = (os.environ.get("PAY_MERCHANT_NMID") or os.environ.get("CMS_QRIS_NMID") or "ID1026529503546").strip()
 REQUIRE_MERCHANT = (os.environ.get("PAY_REQUIRE_MERCHANT") or "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 def find_merchant(text: str) -> bool:
-    """Nama merchant kita (toleran salah baca OCR: >= 2/3 kata cocok >= 0.8, kata pertama wajib) ATAU NMID tampak di teks bukti."""
+    """Nama merchant kita (salah satu dari MERCHANT_NAME dipisah "|"; toleran salah baca OCR: >= 2/3 kata cocok >= 0.8, kata pertama wajib)
+    ATAU NMID tampak di teks bukti."""
     import difflib
     nm = re.sub(r"\D", "", MERCHANT_NMID)
     if nm and nm in re.sub(r"[\s\-]", "", text):
-        return True
-    toks = [t for t in re.sub(r"[^A-Z0-9 ]", " ", MERCHANT_NAME.upper()).split() if t]
-    if not toks:
         return True
     words = set(re.sub(r"[^A-Z0-9 ]", " ", text.upper()).split())
 
     def has(tok: str) -> bool:
         return any(difflib.SequenceMatcher(None, tok, w).ratio() >= 0.8 for w in words if abs(len(w) - len(tok)) <= 2)
-    hits = [has(t) for t in toks]
-    need = len(toks) if len(toks) <= 2 else -(-len(toks) * 2 // 3)
-    return hits[0] and sum(hits) >= need
+    names = [n for n in MERCHANT_NAME.split("|") if n.strip()]
+    if not names:
+        return True
+    for name in names:
+        toks = [t for t in re.sub(r"[^A-Z0-9 ]", " ", name.upper()).split() if t]
+        if not toks:
+            continue
+        hits = [has(t) for t in toks]
+        need = len(toks) if len(toks) <= 2 else -(-len(toks) * 2 // 3)
+        if hits[0] and sum(hits) >= need:
+            return True
+    return False
 
 
 def parse(text: str) -> dict:
@@ -179,7 +186,7 @@ def judge(p: dict, total: int, created: datetime, now: datetime) -> dict:
         why.append("tanggal/jam transaksi tidak terbaca" if not p["datetimes"] else "tanggal/jam transaksi tidak sesuai waktu pesanan")
     merchant_ok = (not REQUIRE_MERCHANT) or bool(p.get("merchant"))
     if not merchant_ok:
-        why.append(f"nama merchant penerima ({MERCHANT_NAME}) atau NMID tidak terbaca di bukti — pastikan bukti ke QRIS yang benar dan tidak terpotong")
+        why.append(f"nama merchant penerima ({MERCHANT_NAME.split('|')[0]}) atau NMID tidak terbaca di bukti — pastikan bukti ke QRIS yang benar dan tidak terpotong")
     return {"ok": amount_ok and status_ok and time_ok and merchant_ok, "merchant_ok": merchant_ok, "amount_ok": amount_ok, "status_ok": status_ok, "time_ok": time_ok, "reasons": why, "tx_at": tx_at}
 
 

@@ -28,7 +28,7 @@ Biaya Admin Rp 0
 Saldo Rp 1.250.000
 01 Nov 2026, 14:32:05 WIB
 No. Referensi: 8837261550192
-Penerima SIPON LATIHAN SOAL"""
+Penerima SIPON SUMO SETU, DIGITAL"""
 p = pp.parse(T1)
 check(p["amount"] == 42500, f"nominal {p['amount']}")
 check(p["status"] == "ok", "status ok")
@@ -62,7 +62,7 @@ check(pp.judge(pp.parse(T1.replace("14:32:05", "14:17:00")), 42500, created, now
 check(not pp.judge(pp.parse(T1.replace("14:32:05", "15:59:00")), 42500, created, now)["ok"], "jam di masa depan")
 c2, n2 = datetime(2026, 11, 1, 23, 58), datetime(2026, 11, 2, 0, 6)
 check(pp.judge(pp.parse(T1.replace("01 Nov 2026, 14:32:05", "02 Nov 2026, 00:03:10")), 42500, c2, n2)["ok"], "lewat tengah malam")
-check(pp.judge(pp.parse("Berhasil Rp 42.500 01 Nov 2026 Penerima SIPON LATIHAN SOAL"), 42500, created, now)["ok"], "tanpa jam: tanggal hari yg sama")
+check(pp.judge(pp.parse("Berhasil Rp 42.500 01 Nov 2026 Penerima SIPON SUMO SETU, DIGITAL"), 42500, created, now)["ok"], "tanpa jam: tanggal hari yg sama")
 check(not pp.judge(pp.parse(""), 42500, created, now)["ok"], "teks kosong")
 
 # ---- alur DB
@@ -164,7 +164,7 @@ if pp.available():
             break
     if f:
         y = 40
-        for ln in ["Transfer Berhasil", "Nominal Rp 42.500", "Saldo Rp 1.250.000", "01 Nov 2026, 14:32:55 WIB", "No. Referensi: 4412907733581", "Penerima SIPON LATIHAN SOAL"]:
+        for ln in ["Transfer Berhasil", "Nominal Rp 42.500", "Saldo Rp 1.250.000", "01 Nov 2026, 14:32:55 WIB", "No. Referensi: 4412907733581", "Penerima SIPON SUMO SETU, DIGITAL"]:
             d.text((40, y), ln, fill="black", font=f)
             y += 80
         b = io.BytesIO()
@@ -176,16 +176,16 @@ if pp.available():
 else:
     print("(tesseract tidak ada -> uji OCR sungguhan dilewati)")
 # ---- merchant penerima wajib (nama atau NMID) + cek duplikat transaksi (nominal + waktu)
-for nm, want in [("Penerima SIPON LATIHAN SOAL", True), ("To SIPON LATIHAN SOA", True), ("NMID ID1026529503546", True), ("Payment to WARUNG EMALIA", False),
+for nm, want in [("Penerima SIPON SUMO SETU, DIGITAL", True), ("To SIPON SUMO SETU DIGITA", True), ("To SIPON SUMO SETU", True), ("Penerima SIPON LATIHAN SOAL", True), ("To SIPON LATIHAN SOA", True), ("SUMO SETU DIGITAL", False), ("NMID ID1026529503546", True), ("Payment to WARUNG EMALIA", False),
                  ("To BRAWIJAYA HOSPITAL SAWANG", False), ("LATIHAN SOAL", False), ("", False)]:
     check(pp.find_merchant(nm) is want, f"merchant {nm!r} -> {want}")
 bca = "QRIS Payment Successful\n27 Nov 2026 07:10:06\nIDR 12,000.00\nPayment to WARUNG EMALIA\nAcquirer BRI\nRRN 262158093"
 jb = pp.judge(pp.parse(bca), 12000, datetime(2026, 11, 27, 7, 5), datetime(2026, 11, 27, 7, 12))
 check(not jb["ok"] and jb["merchant_ok"] is False and jb["amount_ok"] and jb["status_ok"] and jb["time_ok"] and "merchant" in " ".join(jb["reasons"]), "bukti BCA ke merchant lain: nominal/status/waktu cocok tapi DITOLAK (merchant)")
-jb2 = pp.judge(pp.parse(bca.replace("WARUNG EMALIA", "SIPON LATIHAN SOAL")), 12000, datetime(2026, 11, 27, 7, 5), datetime(2026, 11, 27, 7, 12))
-check(jb2["ok"] and jb2["merchant_ok"], "bukti BCA ke SIPON LATIHAN SOAL lolos")
+jb2 = pp.judge(pp.parse(bca.replace("WARUNG EMALIA", "SIPON SUMO SETU, DIGITAL")), 12000, datetime(2026, 11, 27, 7, 5), datetime(2026, 11, 27, 7, 12))
+check(jb2["ok"] and jb2["merchant_ok"], "bukti BCA ke SIPON SUMO SETU, DIGITAL lolos")
 oM = raw_order(42500, created)
-r = lic.submit_proof(s, oM, "u", png((101, 102, 103)), now=now, ocr=lambda _p: T1.replace("14:32:05", "14:32:30").replace("SIPON LATIHAN SOAL", "WARUNG EMALIA").replace("8837261550192", "6100000000001"))
+r = lic.submit_proof(s, oM, "u", png((101, 102, 103)), now=now, ocr=lambda _p: T1.replace("14:32:05", "14:32:30").replace("SIPON SUMO SETU, DIGITAL", "WARUNG EMALIA").replace("8837261550192", "6100000000001"))
 check(r["result"] == "retry" and "merchant" in " ".join(r["reasons"]) and r["order"]["status"] == "pending", f"merchant salah -> unggah ulang {r['result']} {r['reasons']}")
 oA, oB = raw_order(42500, created), raw_order(42500, created)
 rA = lic.submit_proof(s, oA, "u", png((107, 7, 17)), now=now, ocr=lambda _p: T1.replace("14:32:05", "14:32:40").replace("8837261550192", "6200000000001"))
