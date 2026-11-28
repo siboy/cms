@@ -14,7 +14,7 @@ if [ "$SCRIPT" = clean ]; then
   docker exec -i -e CMS_LIVE_TEST=1 -e MODE=cleanup "$APP" python - < "$REPO/scripts/office_coedit_setup.py"; shred -u "$W/setup.json" 2>/dev/null || true; exit 0
 fi
 cp "$REPO"/scripts/office_coedit_*.py "$REPO"/scripts/office_hard_browser.py "$W/"
-docker exec -i -e CMS_LIVE_TEST=1 -e MODE=setup -e NU="$NU" "$APP" python - < "$REPO/scripts/office_coedit_setup.py" > "$W/setup.json"; chmod 600 "$W/setup.json"
+docker exec -i -e CMS_LIVE_TEST=1 -e MODE=setup -e NU="$NU" -e SAME="${SAME:-0}" "$APP" python - < "$REPO/scripts/office_coedit_setup.py" > "$W/setup.json"; chmod 600 "$W/setup.json"
 rm -f "$W/run.log" "$W"/out/*
 nohup docker run --rm --name coedit-pw --network host --ipc=host --memory 3g --memory-swap 3g \
   -e SCEN="$SCEN" -e BASE="https://$SLUG.sdrive.team" -e EXPECT_MAX="${EXPECT_MAX:-4}" -v "$W":/data "$IMG" \

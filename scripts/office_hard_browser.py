@@ -2,6 +2,7 @@
  reliab : buka editor pada check-out BARU berulang kali -> waktu muat, kegagalan (+diagnosis)
  kick   : dua penyunting di check-out sama; A menekan Selesai -> apa yang dialami B (apakah dikeluarkan? hasil ketikan B sesudahnya?)
  quota  : NU pengguna membuka editor bersamaan melebihi CMS_OFFICE_MAX -> pesan ramah utk yang kelebihan
+ same   : NU penyunting di SATU check-out (SAME=1 pada setup): tiap orang mengetik di paragrafnya sendiri + satu orang menekan Simpan; semua tergabung?
  load   : NU penyunting, tiap orang check-out BAB sendiri, mengetik + simpan otomatis bersamaan -> semua tergabung? waktu? galat?"""
 import asyncio, json, os, statistics, sys, time
 from playwright.async_api import async_playwright
@@ -147,10 +148,44 @@ async def scen_load(br):
     print(f"   {NU} check-out diselesaikan dalam {time.time() - t2:.0f} dtk; total uji {time.time() - t0:.0f} dtk", flush=True)
     ok(((await api(mgr, "get", f"/docs/{DOC}/checkouts"))[1]["checkouts"]) == [], "semua kunci terlepas")
 
+async def scen_same(br):
+    users = S["users"]; NU = len(users); H1, PS = S["same"]["h"], S["same"]["p"]; mgr = await login(br, "zz_uji_mgr"); t0 = time.time()
+    ctxs = [await login(br, u) for u in users]
+    st, j = await api(ctxs[0], "post", f"/docs/{DOC}/checkouts", {"root_id": H1}); co = j["checkout"]["id"]; ok(st == 201, f"{users[0]} check-out BAB 1 (satu check-out utk {NU} orang)")
+    print(f"== {NU} orang membuka editor pada check-out YANG SAMA {time.strftime('%H:%M:%S')}", flush=True)
+    opened = await asyncio.gather(*[open_editor(c, co, timeout=150, tag=u) for c, u in zip(ctxs, users)], return_exceptions=True)
+    times = [o[1] for o in opened if not isinstance(o, Exception) and o[1]]
+    ok(len(times) == NU, f"{len(times)} dari {NU} editor termuat", str([o if isinstance(o, Exception) else o[1] for o in opened])[:200])
+    if times: print(f"   waktu muat: min {min(times):.1f} / median {statistics.median(times):.1f} / maks {max(times):.1f} dtk", flush=True)
+    ready = [(k, u, o[0]) for k, (u, o) in enumerate(zip(users, opened)) if not isinstance(o, Exception) and o[1]]
+    await asyncio.sleep(4)
+    print(f"== {len(ready)} orang mengetik bersamaan, masing-masing di paragrafnya sendiri {time.strftime('%H:%M:%S')}", flush=True)
+    tr = await asyncio.gather(*[type_in(p, k + 1, f" zS{k + 1}x") for k, u, p in ready], return_exceptions=True)
+    print("   galat saat mengetik:", [(u, repr(r)[:80]) for (k, u, _), r in zip(ready, tr) if isinstance(r, Exception)] or "tidak ada", flush=True)
+    t1 = time.time(); got = set()
+    while time.time() - t1 < 120 and len(got) < len(ready):
+        bl = await blocks(mgr)
+        for k, u, _ in ready:
+            if f"zS{k + 1}x" in bl.get(PS[k], ""): got.add(k)
+        await asyncio.sleep(3)
+    ok(len(got) == len(ready), f"{len(got)} dari {len(ready)} ketikan tergabung otomatis ({time.time() - t1:.0f} dtk)", str(sorted(set(k for k, _, _ in ready) - got)))
+    bl = await blocks(mgr)
+    ok(all(bl.get(PS[k], "").count("zS") == 1 and bl.get(PS[k], "").startswith(f"Paragraf {k + 1} awal") for k, _, _ in ready), "tiap paragraf memuat TEPAT satu penanda miliknya, isi awal utuh (tak ada yang hilang/tertukar)")
+    ok(len([1 for pid in PS if "zS" in bl.get(pid, "")]) == len(ready), "jumlah paragraf berubah = jumlah penyunting")
+    st, j = await api(mgr, "get", f"/docs/{DOC}/office-changes?limit=50"); ms = j.get("merges", [])
+    allau = sorted({a for m in ms for a in m["authors"]})
+    print(f"   {len(ms)} riwayat gabungan; penyunting tercatat ({len(allau)}):", allau, flush=True)
+    ok(len(allau) >= max(1, len(ready) - 1), "riwayat mencatat (hampir) semua penyunting", str(allau))
+    cos = (await api(mgr, "get", f"/docs/{DOC}/checkouts"))[1]["checkouts"]
+    ok(len(cos) == 1 and not cos[0].get("last_error"), "satu check-out aktif, tanpa galat gabung", str(cos)[:200])
+    st, j = await api(ctxs[0], "post", f"/checkouts/{co}/finish", {})
+    ok(st == 200, "pemilik: Selesai & lepas", f"{st} {j}")
+    print(f"   total uji {time.time() - t0:.0f} dtk", flush=True)
+
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
-        await {"reliab": scen_reliab, "kick": scen_kick, "quota": scen_quota, "load": scen_load}[SCEN](br)
+        await {"reliab": scen_reliab, "kick": scen_kick, "quota": scen_quota, "load": scen_load, "same": scen_same}[SCEN](br)
         await br.close()
     print(f"\n{sum(RES)} lolos, {len(RES) - sum(RES)} gagal", flush=True)
 asyncio.run(main())
