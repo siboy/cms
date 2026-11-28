@@ -1869,7 +1869,7 @@ function blockSnippet(b){
 function confirmDelete(b){return new Promise(res=>{const m=document.createElement('div');m.className='mask';
  m.innerHTML=`<div class=dlg><b>🗑 Hapus ${esc(KIND_LABEL[b.kind]||'blok')} ini?</b>
   <div style="border-left:4px solid #d1242f;padding:8px 10px;background:var(--bg);border-radius:6px;font-style:italic;overflow-wrap:anywhere">“${esc(blockSnippet(b))}”</div>
-  <small style="color:var(--mut)">Yakin ingin menghapus blok ini? Periksa dulu isinya di atas supaya tidak terhapus tanpa sengaja.</small>
+  <small style="color:var(--mut)">Yakin ingin menghapus blok ini? Periksa dulu isinya di atas supaya tidak terhapus tanpa sengaja.${b.kind==='heading'?' <b>Seluruh isi bagian ini (sub-judul, paragraf, tabel, gambar) ikut terhapus</b>; bisa diurungkan lewat Aktivitas saya.':''}</small>
   <div style="display:flex;gap:8px;justify-content:flex-end"><button type=button id=cx>Batal</button><button type=button id=cok style="background:#d1242f;border-color:#d1242f;color:#fff;font-weight:600">🗑 Ya, hapus</button></div></div>`;
  const done=v=>{m.remove();res(v)};document.body.append(m);
  m.querySelector('#cx').onclick=()=>done(false);m.querySelector('#cok').onclick=()=>done(true);m.onclick=e=>{if(e.target===m)done(false)}})}
@@ -1946,7 +1946,7 @@ function view(b){const el=document.createElement('div');el.className='blk'+(b.ki
   if(canOutline)btn('+ Daftar…',()=>genListDlg(b));
   if(canOutline&&b.kind==='heading')btn(gen?'📑 Jenis daftar…':'📑 Jadikan daftar…',()=>genTypeDlg(b));
   if(b.kind==='page_break')btn('⛶ Tata letak',async()=>{layoutDlg(b.data.layout||null,async layout=>{await api('PATCH',`/blocks/${b.id}`,{data:{layout},version:b.version})})});
-  btn('Hapus',async()=>{if(await confirmDelete(b))await api('DELETE',`/blocks/${b.id}?version=${b.version}`)});
+  if(b.kind!=='heading'||canOutline)btn('Hapus',async()=>{if(await confirmDelete(b))await api('DELETE',`/blocks/${b.id}?version=${b.version}`)});
   if(['heading','paragraph','list_item'].includes(b.kind)){const ls=document.createElement('select');ls.title='Ubah jenis blok (paragraf / heading / daftar)';
    const opts=[['p','Paragraf'],['h1','H1 (bab)'],['h2','H2'],['h3','H3'],['h4','H4'],['ul','Bullet'],['ol','Numbering']];
    opts.forEach(([v,l])=>{const o=new Option(l,v);if(v==='h1'&&!hasPerm('chapter_create'))o.disabled=true;ls.add(o)});

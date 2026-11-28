@@ -14,7 +14,7 @@ from werkzeug.utils import secure_filename
 from cmsapp import auth, export, mailer, realtime
 from utils import accounts, blockbot
 from utils import modules as mods
-from utils.blockstore import ConflictError, KINDS, LockedError
+from utils.blockstore import ConflictError, KINDS, LockedError, PROTECTED_DATA_KEYS, filter_public
 
 bp = Blueprint("api", __name__, url_prefix="/api")
 S = auth.store
@@ -127,6 +127,17 @@ def block_visible(doc_id: int, block_id: int, kind: str, visible_heads: set[int]
         return block_id in visible_heads
     pics, _ = S().effective_pic(doc_id, block_id)
     return any(p["user_id"] == g.user["id"] for p in pics)
+
+
+def check_protected_data(new, old=None) -> None:
+    """Kunci data istimewa (hidden/generated/source) hanya boleh diubah pemegang `outline_manage`: lewat PATCH/sisip biasa
+    pengguna lain tak boleh menyetel/menghapus/mengganti nilainya (aslinya cuma /hidden & /generated yang dijaga)."""
+    if new is None or auth.has_perm(g.user, "outline_manage"):
+        return
+    old = old or {}
+    for k in PROTECTED_DATA_KEYS:
+        if (new or {}).get(k) != old.get(k):
+            abort(403, description=f'data "{k}" hanya boleh diubah pengelola outline')
 
 
 def need(v, name):
@@ -574,6 +585,10 @@ def patch_block(bid):
     if ("level" in d or "kind" in d) and not auth.has_perm(g.user, "chapter_create") and (
             b["level"] == 1 or int(d.get("level") or (2 if d.get("kind") == "heading" else 0)) == 1):
         abort(403, description="tidak punya izin mengubah level bab")
+    check_protected_data(d.get("data"), b.get("data"))
+    if d.get("kind") not in (None, "heading") and b["kind"] == "heading" and (b.get("data") or {}).get("generated") \
+            and not auth.has_perm(g.user, "outline_manage"):                  # ganti jenis mereset data -> akan menghapus penanda daftar otomatis
+        abort(403, description="daftar otomatis hanya boleh diubah pengelola outline")
     a0 = S().block_attrs(bid)
     v = S().update_block(bid, g.user["username"], text=d.get("text"), data=d.get("data"), level=d.get("level"),
                          status=d.get("status"), assignee=d.get("assignee"), expected_version=d.get("version"),
@@ -635,14 +650,16 @@ def insert_outline(doc_id):
 @bp.delete("/outline/<int:bid>")
 @auth.require("outline_manage")
 def delete_outline(bid):
-    """Hapus (soft-delete) satu heading outline -- admin/author (owner), lihat insert_outline."""
+    """Hapus (soft-delete) satu heading outline BESERTA seluruh isinya (sub-heading, paragraf, tabel, gambar) -- admin/author (owner),
+    lihat insert_outline. Isi ikut terhapus supaya tak menjadi yatim di bawah judul sebelumnya; bisa diurungkan (Urungkan di jurnal)."""
     b = S().get_block(bid)
     if b["kind"] != "heading":
         raise ValueError("bukan blok heading")
-    label = jn.describe(S(), bid, "Menghapus", kind="heading", text=b.get("text", ""))
-    S().delete_block(bid, g.user["username"], request.args.get("version", type=int))
-    emit(b["doc_id"], "delete", id=bid, log_summary=f'heading #{bid}: "{snip(b.get("text", ""))}"')
-    return jsonify(ok=True, journal=jrec(b["doc_id"], "delete", label, {"id": bid}))
+    ids = S().subtree_ids(bid)
+    label = jn.describe(S(), bid, "Menghapus", kind="heading", text=b.get("text", "")) + (f" beserta {len(ids) - 1} blok isinya" if len(ids) > 1 else "")
+    S().delete_blocks(ids, g.user["username"], request.args.get("version", type=int))
+    emit(b["doc_id"], "delete", id=bid, ids=ids, force_global=True, log_summary=f'heading #{bid} (+{len(ids) - 1} blok isi): "{snip(b.get("text", ""))}"')
+    return jsonify(ok=True, deleted=len(ids), journal=jrec(b["doc_id"], "delete", label, {"id": bid, "ids": ids}))
 
 
 @bp.post("/blocks/<int:bid>/hidden")
@@ -719,8 +736,13 @@ def insert(doc_id):
         abort(403, description="tidak punya izin menyisipkan di awal dokumen")
     if kind == "heading" and int(d.get("level", 0)) == 1 and not auth.has_perm(g.user, "chapter_create"):
         abort(403, description="tidak punya izin membuat bab baru")
+    check_protected_data(d.get("data"))
+    part = d.get("part")
+    if part is not None and not auth.has_perm(g.user, "outline_manage") and after is not None \
+            and part != S().get_block(after)["part"]:
+        abort(403, description="bagian dokumen (part) mengikuti blok acuan; hanya pengelola outline yang boleh menentukannya")
     nid = S().insert_block(doc_id, after, kind, d.get("text", ""), int(d.get("level", 0)), d.get("data"),
-                           d.get("part"), g.user["username"])
+                           part, g.user["username"])
     lvl = f' L{d.get("level")}' if kind == "heading" else ""
     emit(doc_id, "insert", ids=[nid], after=after, log_summary=f'{kind}{lvl} "{snip(d.get("text", ""))}"')
     j = jrec(doc_id, "insert", jn.describe(S(), nid, "Menambah", kind=kind, text=d.get("text", "")), {"ids": [nid]})
@@ -897,6 +919,10 @@ def inline_asset(doc_id):
 @auth.require("block_edit_all", "block_edit_assigned")
 def delete(bid):
     b = guard(bid)
+    if b["kind"] == "heading":                          # judul = struktur outline: sama dgn DELETE /outline (butuh outline_manage), dan isinya ikut terhapus
+        if not auth.has_perm(g.user, "outline_manage"):
+            abort(403, description="menghapus judul/bagian hanya untuk pengelola outline")
+        return delete_outline(bid)
     label = jn.describe(S(), bid, "Menghapus", kind=b["kind"], text=b.get("text", ""))
     S().delete_block(bid, g.user["username"], request.args.get("version", type=int))
     emit(b["doc_id"], "delete", id=bid, log_summary=f'{b["kind"]} #{bid}: "{snip(b.get("text", ""))}"')
@@ -990,7 +1016,7 @@ def move(bid):
 def revert(bid):
     b = guard(bid)
     version = int(need(body().get("version"), "version"))
-    v = S().restore_version(bid, version, g.user["username"])
+    v = S().restore_version(bid, version, g.user["username"], keep_protected=not auth.has_perm(g.user, "outline_manage"))
     emit(b["doc_id"], "block", id=bid, version=v, log_action="block.revert",
          log_summary=f'{b["kind"]} #{bid} -> kembalikan ke versi {version}')
     j = jrec(b["doc_id"], "edit", jn.describe(S(), bid, f"Mengembalikan ke versi {version}:", kind=b["kind"], text=b.get("text", "")), {"id": bid, "old": b["version"], "new": v, "at": v})
@@ -1254,7 +1280,8 @@ def _share_doc(token: str) -> int:
 def shared_meta(token):
     doc_id = _share_doc(token)
     d = S().load_document(doc_id)
-    return jsonify(doc={"filename": d.get("filename")}, outline=S().outline(doc_id, 4))
+    pub = {b["id"] for b in filter_public(S().list_blocks(doc_id)) if b["kind"] == "heading"}
+    return jsonify(doc={"filename": d.get("filename")}, outline=[h for h in S().outline(doc_id, 4) if h["id"] in pub])
 
 
 @bp.get("/shared/<token>/blocks")
@@ -1271,7 +1298,8 @@ def shared_blocks(token):
         fs = h["seq"]
         nxt = [x for x in s.outline(doc_id, 1 if ch else 4) if x["seq"] > fs]
         ts = nxt[0]["seq"] if nxt else None
-    bl = s.blocks_range(doc_id, fs, ts, limit=500)
+    # saring di atas dokumen UTUH (bukan potongan): heading hidden di luar potongan tetap menyembunyikan isinya
+    bl = [b for b in filter_public(s.blocks_range(doc_id)) if (fs is None or b["seq"] >= fs) and (ts is None or b["seq"] < ts)][:500]
     return jsonify(blocks=[out(b) for b in bl])
 
 

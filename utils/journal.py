@@ -152,12 +152,13 @@ def _apply(s, doc_id: int, e: dict, undo: bool, username: str, can_edit=None) ->
         if not st:
             raise ValueError("blok tidak ditemukan")
         _check_edit(can_edit, doc_id, [d["id"]])
+        ids = d.get("ids") or [d["id"]]                     # hapus judul = judul + isinya (satu transaksi)
         if undo:
-            s.restore_block(d["id"], username)
+            s.restore_blocks(ids, username)
         else:
             if st["deleted"]:
                 raise ValueError("blok sudah terhapus")
-            s.delete_block(d["id"], username)
+            s.delete_blocks([i for i in ids if not (s.block_state(i) or {}).get("deleted")], username)
         return "insert" if undo else "delete"
     if k == "insert":
         ids = d["ids"]

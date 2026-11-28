@@ -30,6 +30,33 @@ from .docx_blocks import esc as esc_markup, plain
 TEXT_KINDS = {"paragraph", "heading", "list_item"}
 KINDS = {"heading", "paragraph", "list_item", "caption", "table", "image", "note", "page_break"}
 PARTS = ("cover", "front", "body", "lampiran")
+
+# Kunci `data` blok yang hanya boleh diubah pemegang izin kelola outline (lewat /hidden, /generated, template), BUKAN lewat
+# PATCH/sisip/kembalikan-versi biasa: hidden = tak diekspor, generated = jadi daftar otomatis, source = penanda petunjuk template (tak diekspor).
+PROTECTED_DATA_KEYS = ("hidden", "generated", "source")
+GUIDE_SOURCES = ("template_guide",)
+
+
+def filter_public(blocks: list[dict]) -> list[dict]:
+    """Blok yang boleh dilihat PIHAK LUAR lewat share link: buang yang ditandai hidden (heading hidden = seluruh subtree-nya)
+    dan blok petunjuk template -- sama dengan yang disaring ekspor DOCX. `blocks` harus urut seq dan memuat dokumen utuh
+    (bila hanya potongan, heading hidden di luar potongan tak terlihat)."""
+    out, hide_level = [], None
+    for b in blocks:
+        d = b.get("data") or {}
+        if b["kind"] == "heading" and hide_level is not None and b["level"] <= hide_level:
+            hide_level = None
+        if hide_level is not None:
+            continue
+        if b["kind"] == "heading" and d.get("hidden"):
+            hide_level = b["level"]
+            continue
+        if b["kind"] in ("table", "image", "caption") and d.get("hidden"):
+            continue
+        if d.get("source") in GUIDE_SOURCES:
+            continue
+        out.append(b)
+    return out
 GENLIST_KINDS = {"toc", "tof_tabel", "tof_gambar"}
 GAP = 1024.0
 IMG_MARKUP_RE = re.compile(r"!\[[^\]]*\]\(([0-9a-f]{40})\)")      # markup gambar inline, lihat add_markup
@@ -513,22 +540,26 @@ class BlockStore:
                 (r["id"], r["version"], r["text"], r["data"] if isinstance(r["data"], str) else json.dumps(r["data"]),
                  r.get("updated_by") or "", _now(), f"{note} oleh {user}".strip()))
 
+    def _mutate_in(self, c, block_id: int, user: str, expected_version: Optional[int], sets: dict, note: str = ""):
+        """Isi _mutate di dalam transaksi `c` milik pemanggil (supaya beberapa blok bisa diubah SEKALIGUS atau tidak sama sekali)."""
+        r = self._one(c, "SELECT * FROM cms_blocks WHERE id=?", (block_id,))
+        if not r:
+            raise KeyError(f"blok {block_id} tidak ada")
+        self._check_lock(r, user)
+        if expected_version is not None and r["version"] != expected_version:
+            raise ConflictError(f"blok {block_id} sudah versi {r['version']} (Anda memegang {expected_version})")
+        self._snapshot(c, r, user, note)
+        cols = ", ".join(f"{k}=?" for k in sets) + ", version=version+1, updated_by=?, updated_at=?"
+        cur = self._x(c, f"UPDATE cms_blocks SET {cols} WHERE id=? AND version=?",
+                      (*sets.values(), user, _now(), block_id, r["version"]))
+        if cur.rowcount == 0:
+            raise ConflictError(f"blok {block_id} diubah pihak lain saat proses")
+        return r["version"] + 1
+
     def _mutate(self, block_id: int, user: str, expected_version: Optional[int], sets: dict, note: str = ""):
         """UPDATE atomik dengan cek versi + lock + snapshot riwayat."""
         with self._tx() as c:
-            r = self._one(c, "SELECT * FROM cms_blocks WHERE id=?", (block_id,))
-            if not r:
-                raise KeyError(f"blok {block_id} tidak ada")
-            self._check_lock(r, user)
-            if expected_version is not None and r["version"] != expected_version:
-                raise ConflictError(f"blok {block_id} sudah versi {r['version']} (Anda memegang {expected_version})")
-            self._snapshot(c, r, user, note)
-            cols = ", ".join(f"{k}=?" for k in sets) + ", version=version+1, updated_by=?, updated_at=?"
-            cur = self._x(c, f"UPDATE cms_blocks SET {cols} WHERE id=? AND version=?",
-                          (*sets.values(), user, _now(), block_id, r["version"]))
-            if cur.rowcount == 0:
-                raise ConflictError(f"blok {block_id} diubah pihak lain saat proses")
-            return r["version"] + 1
+            return self._mutate_in(c, block_id, user, expected_version, sets, note)
 
     # ------------------------------------------------------------ edit
     def update_block(self, block_id: int, user: str = "", text: Optional[str] = None, data: Optional[dict] = None,
@@ -620,12 +651,48 @@ class BlockStore:
     def restore_block(self, block_id: int, user: str = ""):
         self._mutate(block_id, user, None, {"deleted_at": None}, "undelete")
 
-    def restore_version(self, block_id: int, version: int, user: str = "") -> int:
+    def delete_blocks(self, ids: list[int], user: str = "", expected_version: Optional[int] = None) -> int:
+        """Soft delete banyak blok SEKALIGUS (satu transaksi: ada yang terkunci / konflik -> tak satu pun terhapus).
+        `expected_version` hanya berlaku utk blok pertama (judul)."""
+        with self._tx() as c:
+            for i, bid in enumerate(ids):
+                self._mutate_in(c, bid, user, expected_version if i == 0 else None, {"deleted_at": _now()}, "delete")
+        return len(ids)
+
+    def restore_blocks(self, ids: list[int], user: str = "") -> int:
+        """Kebalikan delete_blocks (satu transaksi)."""
+        with self._tx() as c:
+            for bid in ids:
+                self._mutate_in(c, bid, user, None, {"deleted_at": None}, "undelete")
+        return len(ids)
+
+    def delete_subtree(self, heading_id: int, user: str = "", expected_version: Optional[int] = None) -> list[int]:
+        """Hapus (soft) heading BESERTA seluruh isinya (lihat subtree_ids). Sebelumnya hanya judulnya yang dihapus sehingga
+        isi bagian jadi yatim: menempel ke judul sebelumnya dan mewarisi PIC-nya. Return daftar id yang dihapus."""
+        b = self.get_block(heading_id)
+        if b["kind"] != "heading":
+            raise ValueError("bukan blok heading")
+        ids = self.subtree_ids(heading_id)
+        self.delete_blocks(ids, user, expected_version)
+        return ids
+
+    def restore_version(self, block_id: int, version: int, user: str = "", keep_protected: bool = False) -> int:
+        """Kembalikan teks+data ke versi riwayat. keep_protected=True: kunci data istimewa (PROTECTED_DATA_KEYS) tetap memakai
+        nilai SAAT INI, bukan nilai lama -- dipakai pengguna tanpa izin kelola outline agar 'kembalikan versi' tak jadi jalan pintas."""
         with self._tx() as c:
             h = self._one(c, "SELECT text, data FROM cms_block_history WHERE block_id=? AND version=? ORDER BY id DESC", (block_id, version))
         if not h:
             raise KeyError(f"riwayat blok {block_id} v{version} tidak ada")
-        return self._mutate(block_id, user, None, {"text": h["text"], "plain": plain(h["text"] or ""), "data": h["data"]},
+        data = h["data"]
+        if keep_protected:
+            cur = _jload(self.get_block(block_id).get("data") or {})
+            new = _jload(data) if data else {}
+            for k in PROTECTED_DATA_KEYS:
+                new.pop(k, None)
+                if k in cur:
+                    new[k] = cur[k]
+            data = json.dumps(new, ensure_ascii=False)
+        return self._mutate(block_id, user, None, {"text": h["text"], "plain": plain(h["text"] or ""), "data": data},
                             f"restore v{version}")
 
     def history(self, block_id: int) -> list[dict]:
@@ -1276,19 +1343,41 @@ class BlockStore:
             r = self._one(c, "SELECT * FROM cms_blocks WHERE id=?", (block_id,))
             if not r:
                 raise KeyError(f"blok {block_id} tidak ada")
-            if after_id == block_id:
-                raise ValueError("tidak bisa dipindah ke dirinya sendiri")
-            self._check_lock(r, user)
-            if expected_version is not None and r["version"] != expected_version:
-                raise ConflictError(f"blok {block_id} sudah versi {r['version']}")
-            seq, anchor = self._next_seq(c, r["doc_id"], after_id, exclude_id=block_id)
-            self._snapshot(c, r, user, f"move seq {r['seq']}->{seq}")
-            sets = "seq=?, version=version+1, updated_by=?, updated_at=?"
-            args = [seq, user, _now()]
-            if anchor and anchor["part"] != r["part"]:
-                sets += ", part=?"
-                args.append(anchor["part"])
-            self._x(c, f"UPDATE cms_blocks SET {sets} WHERE id=?", (*args, block_id))
+            self._move_in(c, r, after_id, user, expected_version)
+
+    def _move_in(self, c, r: dict, after_id: Optional[int], user: str, expected_version: Optional[int] = None):
+        """Isi move_block di dalam transaksi `c` milik pemanggil; `r` = baris blok yang dipindah."""
+        block_id = r["id"]
+        if after_id == block_id:
+            raise ValueError("tidak bisa dipindah ke dirinya sendiri")
+        self._check_lock(r, user)
+        if expected_version is not None and r["version"] != expected_version:
+            raise ConflictError(f"blok {block_id} sudah versi {r['version']}")
+        seq, anchor = self._next_seq(c, r["doc_id"], after_id, exclude_id=block_id)
+        self._snapshot(c, r, user, f"move seq {r['seq']}->{seq}")
+        sets = "seq=?, version=version+1, updated_by=?, updated_at=?"
+        args = [seq, user, _now()]
+        if anchor and anchor["part"] != r["part"]:
+            sets += ", part=?"
+            args.append(anchor["part"])
+        self._x(c, f"UPDATE cms_blocks SET {sets} WHERE id=?", (*args, block_id))
+
+    def _move_many(self, ids: list[int], anchor: Optional[int], user: str) -> None:
+        """Pindahkan kelompok blok (urutan dipertahankan) ke setelah `anchor` dalam SATU transaksi: semua lock diperiksa dulu,
+        dan kegagalan di tengah jalan membatalkan seluruhnya (dulu: sebagian blok pindah, sebagian tertinggal)."""
+        with self._tx() as c:
+            rows = []
+            for bid in ids:
+                r = self._one(c, "SELECT * FROM cms_blocks WHERE id=?", (bid,))
+                if not r:
+                    raise KeyError(f"blok {bid} tidak ada")
+                self._check_lock(r, user)
+                rows.append(r)
+            prev = anchor
+            for r in rows:
+                cur = self._one(c, "SELECT * FROM cms_blocks WHERE id=?", (r["id"],))
+                self._move_in(c, cur, prev, user)
+                prev = r["id"]
 
     def move_subtree(self, heading_id: int, after_id: Optional[int], user: str = "") -> int:
         """Pindahkan satu heading BESERTA SELURUH subtree-nya (sub-heading level lebih dalam, paragraf,
@@ -1322,9 +1411,7 @@ class BlockStore:
                 while j < len(blocks) and not (blocks[j]["kind"] == "heading" and blocks[j]["level"] <= a_level):
                     j += 1
                 anchor = blocks[j - 1]["id"]
-        for bid in moving_ids:
-            self.move_block(bid, anchor, user=user)
-            anchor = bid
+        self._move_many(moving_ids, anchor, user)
         return len(moving_ids)
 
     # ------------------------------------------------------------ bantu riwayat aksi (undo/redo, utils/journal.py)
@@ -1367,10 +1454,7 @@ class BlockStore:
         milik move_subtree, jadi bisa dipakai mengembalikan posisi asal. after_id=None -> paling awal dokumen."""
         if after_id is not None and after_id in ids:
             raise ValueError("posisi tujuan berada di dalam kelompok yang dipindah")
-        anchor = after_id
-        for bid in ids:
-            self.move_block(bid, anchor, user=user)
-            anchor = bid
+        self._move_many(ids, after_id, user)
         return len(ids)
 
     @staticmethod
