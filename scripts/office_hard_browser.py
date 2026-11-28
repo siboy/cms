@@ -165,7 +165,10 @@ async def scen_same(br):
     ready = [(k, u, o[0]) for k, (u, o) in enumerate(zip(users, opened)) if not isinstance(o, Exception) and o[1]]
     await asyncio.sleep(4)
     print(f"== {len(ready)} orang mengetik bersamaan, masing-masing di paragrafnya sendiri {time.strftime('%H:%M:%S')}", flush=True)
-    tr = await asyncio.gather(*[type_in(p, k + 1, f" zS{k + 1}x") for k, u, p in ready], return_exceptions=True)
+    wave = int(os.environ.get("WAVE", "0")) or len(ready)         # WAVE=5: sepuluh editor tetap TERBUKA, mengetik bergelombang (hemat memori browser uji)
+    tr = []
+    for i in range(0, len(ready), wave):
+        tr += await asyncio.gather(*[type_in(p, k + 1, f" zS{k + 1}x") for k, u, p in ready[i:i + wave]], return_exceptions=True)
     print("   galat saat mengetik:", [(u, repr(r)[:80]) for (k, u, _), r in zip(ready, tr) if isinstance(r, Exception)] or "tidak ada", flush=True)
     good = [(k, u) for (k, u, _), r in zip(ready, tr) if not isinstance(r, Exception)]       # yang benar-benar sempat mengetik
     crashed = [u for (k, u, _), r in zip(ready, tr) if isinstance(r, Exception)]

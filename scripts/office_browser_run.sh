@@ -17,6 +17,6 @@ cp "$REPO"/scripts/office_coedit_*.py "$REPO"/scripts/office_hard_browser.py "$W
 docker exec -i -e CMS_LIVE_TEST=1 -e MODE=setup -e NU="$NU" -e SAME="${SAME:-0}" "$APP" python - < "$REPO/scripts/office_coedit_setup.py" > "$W/setup.json"; chmod 600 "$W/setup.json"
 rm -f "$W/run.log" "$W"/out/*
 nohup docker run --rm --name coedit-pw --network host --ipc=host --memory 3g --memory-swap 3g \
-  -e SCEN="$SCEN" -e BASE="https://$SLUG.sdrive.team" -e EXPECT_MAX="${EXPECT_MAX:-4}" -v "$W":/data "$IMG" \
+  -e SCEN="$SCEN" -e BASE="https://$SLUG.sdrive.team" -e EXPECT_MAX="${EXPECT_MAX:-4}" -e WAVE="${WAVE:-0}" -v "$W":/data "$IMG" \
   sh -c "pip install -q playwright==1.49.0 >/dev/null 2>&1; python3 -u /data/$SCRIPT" > "$W/run.log" 2>&1 &
 echo "dimulai: tenant=$SLUG skrip=$SCRIPT SCEN=$SCEN NU=$NU  (hasil: tail -f $W/run.log ; bersihkan: $0 $SLUG clean)"
