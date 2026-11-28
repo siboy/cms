@@ -738,3 +738,18 @@ Batas yang diketahui: blok dipindah di Word = hapus+baru (id hilang); paragraf d
 - [x] Perbaikan hasil uji: callback DS bersamaan (forcesave+sesi ditutup) kini DICOBA ULANG dgn BASE segar (`_merge_bytes`, juga utk ConflictError); sebelumnya yang kedua gagal gabung & tertinggal di berkas cadangan. Uji `office_ds_test` 63 (stabil 6x di container). Komit a7d2c6d + berikutnya, deploy cms.
 - [x] Log aktivitas admin memuat check-out/lepas/ambil alih/gabung Office (`doc.checkout`, `doc.office_merge`; etype `checkout` masuk `LOG_ACTIONS`; komit 3475204, DEPLOY ke cms 2026-11-28; uji `office_checkout_api_test` 43). Sebelumnya log diabaikan diam-diam.
 - [x] UI HP: tombol Edit di Office tak muncul (race `loadOutline`/`loadChapter` vs status Office) -> `ofcReady()` + pintasan `.oq` selalu terlihat (komit 7e788e3, DEPLOY ke cms; user konfirmasi muncul & hasil edit sesuai harapan).
+
+### Ringkasan hasil uji hybrid Office per 2026-11-28 (catatan untuk ulang uji / audit)
+| Uji | Jumlah | Hasil |
+|---|---|---|
+| Tanpa jaringan (SQLite, DS tiruan): office_checkout / _api / office_merge / office_ds / panel_office | 36 / 45 / 34 / 89 / 18 | lulus semua (office_ds stabil 6x berturut di container) |
+| DS asli dari dalam app tenant `office_ds_live_test` | 5 | lulus (fragmen terunduh DS dgn token+JWT, token salah ditolak -4, perintah bertanda tangan diterima) |
+| Live MySQL+Redis `office_checkout_live_test` / `blockfix_live_test` | 26 / 31 | lulus, data uji bersih |
+| Browser nyata co-editing 4 penyunting `office_coedit_browser` | 24 | lulus (semua edit tergabung; posisi sama persis bisa berselang-seling huruf; hapus-vs-ketik di paragraf sama = paragraf hilang, DB == editor) |
+| Browser nyata atribusi + panel `office_coedit_attrib` | 13 | lulus (A saja / B saja / "A, B" bersamaan; simpan otomatis ±6 dtk; panel tampil) |
+| Browser nyata ketahanan `office_hard_browser` | reliab 8/8, kick 7, quota 2, load 8 | lulus; 10 editor bersamaan: DS puncak ±850 MB RAM / 187% CPU, ketikan tergabung 11-48 dtk |
+Gagal sebelum pekerjaan ini juga di repo HP (katalog usang; lulus di container ultra-wsl): `modules_test`, `panel_test` (grup Premium), `tpl_extra_test`.
+
+### Cara merotasi rahasia JWT DS (juga di docs/office-hybrid-ops.md)
+`cd /root/cms && git pull --ff-only && bash scripts/office-ds.sh rotate-secret` lalu `bash scripts/office-ds.sh status` (di ultra-WSL). Skrip: cadangan `_shared/office.env.bak-*` -> rahasia acak baru (tak dicetak) -> container `office-shared` dibuat ulang -> tiap tenant tersambung: `.env` diperbarui + app/worker dibuat ulang (±1 mnt + 25 dtk/tenant; sesi edit terbuka terputus, yg sudah tersimpan otomatis aman). Verifikasi: `docker exec cms-<slug>-app python -c "from utils import office_ds as o; print(o.ready(), o.healthy())"` -> `True True`; uji live DS (5 cek). Bila terhenti di tengah: `office-ds.sh up` lalu `office-ds.sh attach <slug> <batas>` utk tenant yang belum diperbarui (callback DS ditolak sampai rahasia sama). Jangan `cat/echo` `office.env`, `.env` tenant, `local.json` DS; bila terlanjur tercetak -> rotasi. Terakhir dirotasi 2026-11-28 (rahasia sempat tercetak di keluaran diagnosis).
+

@@ -63,6 +63,26 @@ cmd_up() {
   wait_health && echo "[OK] DS sehat di 127.0.0.1:$PORT -> $URL (rute tunnel Cloudflare harus menunjuk ke http://localhost:$PORT)"
 }
 
+ensure_compose_env() {   # compose tenant lama belum meneruskan CMS_OFFICE_*: tambahkan (idempoten; cadangan compose.yml.bak-env)
+  local f="$BASE/$1/compose.yml"
+  python3 - "$f" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+need = {"CMS_OFFICE_URL": "${CMS_OFFICE_URL:-}", "CMS_OFFICE_INTERNAL": "${CMS_OFFICE_INTERNAL:-}", "CMS_OFFICE_APP_URL": "${CMS_OFFICE_APP_URL:-}",
+        "CMS_OFFICE_JWT_SECRET": "${CMS_OFFICE_JWT_SECRET:-}", "CMS_OFFICE_MAX": "${CMS_OFFICE_MAX:-4}", "CMS_OFFICE_KEY_PREFIX": "${TENANT}"}
+missing = [k for k in need if f"      {k}:" not in s]
+if not missing:
+    sys.exit(0)
+a = "      CMS_SMTP_TLS: ${CMS_SMTP_TLS:-1}"
+if a not in s:
+    sys.exit("compose.yml: jangkar CMS_SMTP_TLS tak ditemukan; salin blok OnlyOffice dari docker/tenant.yml")
+open(p + ".bak-env", "w").write(s)
+add = "".join(f"\n      {k}: {need[k]}" for k in missing)
+open(p, "w").write(s.replace(a, a + "\n      # OnlyOffice DS (modul office_edit; scripts/office-ds.sh)" + add, 1))
+print("[OK] compose.yml: variabel Office ditambahkan:", ", ".join(missing))
+PY
+}
+
 ensure_static_ip() {   # IP TETAP utk container app tenant: DS menyimpan cache DNS 5 menit (dnscache.ttl=300); tanpa IP tetap, setelah app dibuat
   # ulang (deploy/ganti env) DS menuju IP LAMA -> berkas tak terunduh, callback ditolak (ECONNREFUSED) sampai cache kedaluwarsa.
   local slug="$1" d="$BASE/$1" sub oct
@@ -89,7 +109,7 @@ cmd_attach() {
   [ -f "$d/.env" ] && [ -f "$d/compose.yml" ] || { echo "tenant $slug tidak ditemukan di $BASE" >&2; exit 1; }
   [ -f "$ENVF" ] || { echo "jalankan 'office-ds.sh up' dulu" >&2; exit 1; }
   docker inspect "$NAME" >/dev/null 2>&1 || { echo "container $NAME belum ada: 'office-ds.sh up'" >&2; exit 1; }
-  grep -q "CMS_OFFICE_KEY_PREFIX" "$d/compose.yml" || { echo "compose.yml tenant belum meneruskan CMS_OFFICE_KEY_PREFIX/CMS_OFFICE_MAX: salin blok OnlyOffice dari docker/tenant.yml" >&2; exit 1; }
+  ensure_compose_env "$slug"
   local net="cms-${slug}_net"
   if docker network inspect "$net" --format '{{range .Containers}}{{.Name}} {{end}}' | grep -qw "$NAME"; then
     echo "[INFO] $NAME sudah di $net"

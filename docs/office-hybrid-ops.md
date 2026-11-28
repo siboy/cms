@@ -24,6 +24,15 @@ bash scripts/office-ds.sh status
 ```
 Tenant baru: `add-tenant.sh` menulis `TENANT_APP_IP` dan menampilkan petunjuk `attach`. Setelah `attach`, aktifkan modul `office_edit` (cmspanel).
 
+## Rotasi rahasia JWT (kapan: rahasia terlanjur tercetak/terbagi, pergantian operator, berkala)
+Satu rahasia dipakai DS dan semua tenant tersambung, jadi diganti **serentak** oleh satu perintah di host Docker (ultra-WSL):
+```
+cd /root/cms && git pull --ff-only
+bash scripts/office-ds.sh rotate-secret     # tidak mencetak rahasia
+bash scripts/office-ds.sh status            # health=200, daftar tenant tersambung
+```
+Yang dilakukan: (1) cadangan `_shared/office.env.bak-<waktu>`; (2) rahasia acak baru ditulis ke `office.env`; (3) container `office-shared` dihapus dan dibuat ulang dengan rahasia baru (sesi edit yang terbuka terputus; yang sudah tersimpan otomatis aman); (4) tiap tenant tersambung: `.env` diperbarui (`CMS_OFFICE_JWT_SECRET`, cadangan `.env.bak-office-*`), app+worker dibuat ulang. Lama ±1 menit + 25 dtk per tenant. Verifikasi tanpa mencetak rahasia: `docker exec cms-<slug>-app python -c "from utils import office_ds as o; print(o.ready(), o.healthy())"` -> `True True`, dan uji live DS (`docker exec cms-<slug>-app sh -c 'DS_IP=onlyoffice DS_SECRET=$CMS_OFFICE_JWT_SECRET python scripts/office_ds_live_test.py'`, 5 cek). Jika perintah terhenti di tengah: jalankan ulang `office-ds.sh up` lalu `office-ds.sh attach <slug> <batas>` untuk tenant yang belum diperbarui (tenant yang belum diperbarui menolak callback DS: editor tak menyimpan sampai dibereskan). **Jangan** `cat`/`echo` `office.env`, `.env` tenant, atau `local.json` DS.
+
 ## Pelajaran penting (jangan terulang)
 1. **DS menyimpan cache DNS 5 menit** (`dnscache.ttl=300` di default.json DS). Bila container app dibuat ulang dan IP-nya berubah, DS masih menuju IP lama -> `ECONNREFUSED` pada unduh berkas & callback: editor kosong / ketikan tak tersimpan beberapa menit setelah tiap deploy. **Solusi: IP app tetap** (`TENANT_APP_IP` = `<subnet>.200`, `ipv4_address` di compose; dipasang otomatis oleh `attach`). Terbukti: 8/8 pembukaan editor + 10/10 editor bersamaan tepat setelah recreate. Tenant lama yang di-`attach` ikut dipasangi (compose dicadangkan `compose.yml.bak-ip`).
 2. **Key DS harus unik per tenant** (id check-out mulai dari 1 di tiap tenant).
