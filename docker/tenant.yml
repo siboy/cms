@@ -88,6 +88,11 @@ services:
       CMS_SMTP_PASS: ${CMS_SMTP_PASS:-}
       CMS_SMTP_FROM: ${CMS_SMTP_FROM:-}
       CMS_SMTP_TLS: ${CMS_SMTP_TLS:-1}
+      # OnlyOffice Document Server utk edit bagian laporan online (modul office_edit; kosong = fitur Office online mati, jalur unduh/unggah tetap jalan)
+      CMS_OFFICE_URL: ${CMS_OFFICE_URL:-}                  # alamat DS utk BROWSER (publik)
+      CMS_OFFICE_INTERNAL: ${CMS_OFFICE_INTERNAL:-}        # alamat DS dari app (jaringan tenant)
+      CMS_OFFICE_APP_URL: ${CMS_OFFICE_APP_URL:-}          # alamat app dari DS
+      CMS_OFFICE_JWT_SECRET: ${CMS_OFFICE_JWT_SECRET:-}    # = JWT_SECRET container DS
       CMS_OPERATOR_EMAIL: ${CMS_OPERATOR_EMAIL:-}          # penerima email pesanan baru/verifikasi manual (operator platform)
       CMS_NAS_HOST: ${CMS_NAS_HOST:-}                # halaman /data-desa: NAS Synology berisi data Kemendagri (kosong = fitur nonaktif)
       CMS_NAS_USER: ${CMS_NAS_USER:-}
