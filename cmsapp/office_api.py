@@ -15,7 +15,7 @@ from flask import Blueprint, abort, current_app, g, jsonify, request, send_file
 from cmsapp import auth
 from cmsapp.api import _co_manage, _co_or_404, _co_public, S, body, emit, jn
 from utils import modules as mods
-from utils.blockstore import CheckoutError, LockedError
+from utils.blockstore import CheckoutError, ConflictError, LockedError
 from utils import office_ds as ods
 from utils import office_merge as om
 
@@ -131,7 +131,7 @@ def _merge_bytes(co: dict, data: bytes, keep: bool = True) -> dict:
             res = om.apply_merge(S(), cur, plan, cur["created_by"], keep=keep, expect_mrev=cur["mrev"])
             last = None
             break
-        except om.MergeError as e:                                           # konflik BASE/mrev -> coba lagi dgn BASE segar
+        except (om.MergeError, ConflictError) as e:                          # konflik BASE/mrev/versi blok (dua gabungan menulis blok sama) -> coba lagi dgn BASE segar
             last = e
             time.sleep(0.2 * (attempt + 1))
         except Exception as e:                                               # noqa: BLE001
