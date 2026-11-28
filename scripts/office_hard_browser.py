@@ -43,7 +43,7 @@ async def open_editor(ctx, co, timeout=90, tag=""):
 async def type_in(pg, para, text, key="End"):
     fr = pg.frame_locator('iframe[name="frameEditor"]')
     for attempt in range(3):                         # 10 browser sekaligus di satu mesin: klik bisa lambat -> ulangi, jangan menuduh sistem
-        try: await fr.locator("#id_viewer_overlay").click(position={"x": 400, "y": 250}, timeout=45000, force=True); break
+        try: await fr.locator("#id_viewer_overlay").click(position={"x": 400, "y": 250}, timeout=90000); break
         except Exception:
             if attempt == 2: raise
             await asyncio.sleep(2)
