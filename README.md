@@ -97,8 +97,7 @@ Siapa boleh mengedit ditentukan **izin fitur** (grup/pengguna, `cmsapp/auth.py: 
 ![Siapa boleh mengedit sebuah blok](docs/img/alur-izin-blok.svg)
 
 Ringkasan izin: `block_edit_all` (semua blok) · `block_edit_assigned` (hanya bagian PIC-nya) · `chapter_create` (H1) · `outline_manage` (tambah/hapus/pindah/sembunyikan heading)
-· `pic_assign` · `doc_view_assigned_only` (bagian lain disembunyikan total) · `doc_view_all` (lintas divisi). Catatan lengkap kode, endpoint, dan jebakan:
-`~/.claude/knowledge/cms-penulisan-blok.md` (di mesin pengembang) — peta kode di `PROGRESS.md` §2.
+· `pic_assign` · `doc_view_assigned_only` (bagian lain disembunyikan total) · `doc_view_all` (lintas divisi). Catatan lengkap kode, endpoint, dan jebakan: [`docs/penulisan-blok.md`](docs/penulisan-blok.md) — peta kode di `PROGRESS.md` §2.
 
 ## Template laporan AMDAL / UKL-UPL (`/templates`) — outline per jenis kegiatan, salin jadi dokumen
 
