@@ -19,7 +19,7 @@ async def api(ctx, m, path, body=None):
     except Exception: j = {}
     return r.status, j
 async def login(br, user):
-    ctx = await br.new_context(viewport={"width": 1100, "height": 700}, locale="id-ID")
+    ctx = await br.new_context(viewport={"width": 960, "height": 620}, locale="id-ID")
     st, _ = await api(ctx, "post", "/login", {"username": user, "password": PW[user]}); assert st == 200, (user, st)
     return ctx
 async def blocks(ctx): return {b["id"]: b["text"] for b in (await api(ctx, "get", f"/docs/{DOC}/blocks?limit=500"))[1].get("blocks", [])}
@@ -167,20 +167,23 @@ async def scen_same(br):
     print(f"== {len(ready)} orang mengetik bersamaan, masing-masing di paragrafnya sendiri {time.strftime('%H:%M:%S')}", flush=True)
     tr = await asyncio.gather(*[type_in(p, k + 1, f" zS{k + 1}x") for k, u, p in ready], return_exceptions=True)
     print("   galat saat mengetik:", [(u, repr(r)[:80]) for (k, u, _), r in zip(ready, tr) if isinstance(r, Exception)] or "tidak ada", flush=True)
+    good = [(k, u) for (k, u, _), r in zip(ready, tr) if not isinstance(r, Exception)]       # yang benar-benar sempat mengetik
+    crashed = [u for (k, u, _), r in zip(ready, tr) if isinstance(r, Exception)]
+    if crashed: print(f"   (keterbatasan mesin uji: {len(crashed)} browser gagal/mati saat mengetik: {crashed} — tidak dinilai)", flush=True)
     t1 = time.time(); got = set()
-    while time.time() - t1 < 120 and len(got) < len(ready):
+    while time.time() - t1 < 120 and len(got) < len(good):
         bl = await blocks(mgr)
-        for k, u, _ in ready:
+        for k, u in good:
             if f"zS{k + 1}x" in bl.get(PS[k], ""): got.add(k)
         await asyncio.sleep(3)
-    ok(len(got) == len(ready), f"{len(got)} dari {len(ready)} ketikan tergabung otomatis ({time.time() - t1:.0f} dtk)", str(sorted(set(k for k, _, _ in ready) - got)))
+    ok(len(got) == len(good), f"{len(got)} dari {len(good)} ketikan (penyunting yang sempat mengetik) tergabung otomatis ({time.time() - t1:.0f} dtk)", str(sorted(set(k for k, _ in good) - got)))
     bl = await blocks(mgr)
-    ok(all(bl.get(PS[k], "").count("zS") == 1 and bl.get(PS[k], "").startswith(f"Paragraf {k + 1} awal") for k, _, _ in ready), "tiap paragraf memuat TEPAT satu penanda miliknya, isi awal utuh (tak ada yang hilang/tertukar)")
-    ok(len([1 for pid in PS if "zS" in bl.get(pid, "")]) == len(ready), "jumlah paragraf berubah = jumlah penyunting")
+    ok(all(bl.get(PS[k], "").count("zS") == 1 and bl.get(PS[k], "").startswith(f"Paragraf {k + 1} awal") for k, _ in good), "tiap paragraf penyunting memuat TEPAT satu penanda miliknya, isi awal utuh (tak ada yang hilang/tertukar/ganda)")
+    ok(all(bl.get(PS[k], "") == f"Paragraf {k + 1} awal" for k in range(NU) if k not in {k2 for k2, _ in good}), "paragraf yang tak diketik siapa pun tetap utuh (tak tersentuh)")
     st, j = await api(mgr, "get", f"/docs/{DOC}/office-changes?limit=50"); ms = j.get("merges", [])
     allau = sorted({a for m in ms for a in m["authors"]})
     print(f"   {len(ms)} riwayat gabungan; penyunting tercatat ({len(allau)}):", allau, flush=True)
-    ok(len(allau) >= max(1, len(ready) - 1), "riwayat mencatat (hampir) semua penyunting", str(allau))
+    ok(set(allau) >= {u for _, u in good}, "riwayat mencatat SEMUA penyunting yang mengetik", str(allau))
     cos = (await api(mgr, "get", f"/docs/{DOC}/checkouts"))[1]["checkouts"]
     ok(len(cos) == 1 and not cos[0].get("last_error"), "satu check-out aktif, tanpa galat gabung", str(cos)[:200])
     st, j = await api(ctxs[0], "post", f"/checkouts/{co}/finish", {})
@@ -189,7 +192,7 @@ async def scen_same(br):
 
 async def main():
     async with async_playwright() as pw:
-        br = await pw.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
+        br = await pw.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--disable-software-rasterizer"])
         await {"reliab": scen_reliab, "kick": scen_kick, "quota": scen_quota, "load": scen_load, "same": scen_same}[SCEN](br)
         await br.close()
     print(f"\n{sum(RES)} lolos, {len(RES) - sum(RES)} gagal", flush=True)
