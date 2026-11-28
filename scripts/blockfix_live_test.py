@@ -123,7 +123,7 @@ with app.app_context():
         txt = [b["text"] for b in anon.get(f"{BASE}/shared/{tok}/blocks").json()["blocks"]]
         ok("Petunjuk: INTERNAL" not in txt, "share: petunjuk template tak bocor", txt)
         ok("B.1" not in txt and "isi B11" not in txt, "share: heading hidden + isi tak bocor", txt)
-        ok("BAB B" in txt and "isi A1" in txt, "share: bagian biasa tetap tampil")
+        ok("BAB B" in txt and "A1 diubah mgr" in txt, "share: bagian biasa tetap tampil (teks A1 sudah diubah di uji SSE)", txt)
         t2 = [b["text"] for b in anon.get(f"{BASE}/shared/{tok}/blocks?heading={I['hB1']}").json()["blocks"]]
         ok(t2 == [], "share: ?heading= ke bagian hidden -> kosong", t2)
         ol = [h["text"] for h in anon.get(f"{BASE}/shared/{tok}").json()["outline"]]
