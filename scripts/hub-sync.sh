@@ -21,7 +21,7 @@ re_slug='^[a-z0-9][a-z0-9-]{0,29}$'
 
 mkdir -p "$HUB/html"
 [ -f "$HUB/aliases" ] || printf '# <alias> <slug>   contoh: cms utama\n' > "$HUB/aliases"
-sed -e "s/__DOMAIN__/$DOMAIN/g" -e "s/__PORT__/$PORT/g" "$REPO/docker/hub/nginx.conf" > "$HUB/nginx.conf"
+sed -e "s/__DOMAIN__/$DOMAIN/g" -e "s/__PORT__/$PORT/g" -e "s/__OFFICE_PORT__/${OFFICE_PORT:-8894}/g" "$REPO/docker/hub/nginx.conf" > "$HUB/nginx.conf"
 cp "$REPO/docker/hub/howto.html" "$HUB/html/howto.html"
 # Kunci hub (rute pendaftaran hanya lewat apex): $BASE/_shared/hub.env berisi CMS_HUB_KEY=<acak>; DI LUAR repo, chmod 600.
 # Hasil: $HUB/hubkey.conf (header X-Hub-Key utk blok pendaftaran). Tanpa berkas itu -> berkas kosong (tenant tanpa CMS_HUB_KEY tetap jalan).

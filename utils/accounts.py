@@ -35,7 +35,7 @@ PURPOSES = {"konsultan": "Konsultan / penyusun dokumen lingkungan", "pemrakarsa"
             "instansi": "Instansi pemerintah / dinas", "akademisi": "Mahasiswa / akademisi / peneliti", "lainnya": "Lainnya"}
 CODE_RE = re.compile(r"^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){2,23}$")
 RESERVED = {"www", "api", "admin", "panel", "cmspanel", "hub", "mail", "smtp", "ftp", "static", "assets", "app", "demo", "test", "sdrive", "cms",
-            "chp", "utama", "mandiri", "login", "register", "daftar", "billing", "support", "help", "docs", "root", "null", "localhost"}
+            "chp", "utama", "mandiri", "office", "login", "register", "daftar", "billing", "support", "help", "docs", "root", "null", "localhost"}
 MANDIRI_PERMS = ["project_manage", "project_files_manage", "project_tasks_manage", "project_tasks_admin", "doc_upload", "doc_export",
                  "comment_write", "block_edit_all", "chapter_create", "outline_manage", "pic_assign", "template_use"]
 _ready: set[int] = set()
