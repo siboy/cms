@@ -156,7 +156,7 @@ def office_callback(co_id):
     except KeyError:
         return jsonify(error=0)
     status = int(p.get("status") or 0)
-    if not str(p.get("key", "")).startswith(f"co{co_id}-s"):                 # kunci bukan milik check-out ini
+    if not str(p.get("key", "")).startswith(ods.key_stem(co_id)):                 # kunci bukan milik check-out ini
         return jsonify(error=1, message="key tak cocok"), 403
     if co["status"] != "active":
         current_app.logger.warning("office callback status %s utk check-out %s yang sudah %s — diabaikan", status, co_id, co["status"])

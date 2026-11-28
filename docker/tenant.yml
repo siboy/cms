@@ -93,6 +93,8 @@ services:
       CMS_OFFICE_INTERNAL: ${CMS_OFFICE_INTERNAL:-}        # alamat DS dari app (jaringan tenant)
       CMS_OFFICE_APP_URL: ${CMS_OFFICE_APP_URL:-}          # alamat app dari DS
       CMS_OFFICE_JWT_SECRET: ${CMS_OFFICE_JWT_SECRET:-}    # = JWT_SECRET container DS
+      CMS_OFFICE_MAX: ${CMS_OFFICE_MAX:-4}                 # batas editor Office bersamaan tenant ini (kuota CE ±20 dibagi semua tenant)
+      CMS_OFFICE_KEY_PREFIX: ${TENANT}                     # awalan document.key DS: WAJIB unik per tenant bila DS dipakai bersama
       CMS_OPERATOR_EMAIL: ${CMS_OPERATOR_EMAIL:-}          # penerima email pesanan baru/verifikasi manual (operator platform)
       CMS_NAS_HOST: ${CMS_NAS_HOST:-}                # halaman /data-desa: NAS Synology berisi data Kemendagri (kosong = fitur nonaktif)
       CMS_NAS_USER: ${CMS_NAS_USER:-}

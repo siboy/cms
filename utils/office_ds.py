@@ -5,7 +5,10 @@ Env (per tenant):
   CMS_OFFICE_INTERNAL    alamat DS dari sisi APP (Command Service, unduh hasil); bawaan = CMS_OFFICE_URL
   CMS_OFFICE_APP_URL     alamat APP dari sisi DS (jaringan internal; DS mengunduh fragmen & memanggil callback ke sini)
   CMS_OFFICE_JWT_SECRET  rahasia JWT bersama DS (DS: JWT_ENABLED=true, JWT_SECRET sama). WAJIB; tanpa ini fitur tak aktif
-  CMS_OFFICE_MAX         batas editor Office bersamaan (bawaan 20 = batas Community Edition)
+  CMS_OFFICE_MAX         batas editor Office bersamaan UNTUK TENANT INI (bawaan 20 = batas Community Edition utk SELURUH DS;
+                         bila satu DS dipakai beberapa tenant, bagi: mis. 4 per tenant utk 5 tenant)
+  CMS_OFFICE_KEY_PREFIX  awalan unik per tenant utk document.key DS. WAJIB bila satu DS dipakai banyak tenant: id check-out mulai dari 1
+                         di tiap tenant, tanpa awalan `co1-s0` milik dua tenant dianggap SATU dokumen oleh DS (isi tertukar)
 """
 from __future__ import annotations
 
@@ -29,7 +32,8 @@ def cfg() -> dict:
     url = (e.get("CMS_OFFICE_URL") or "").rstrip("/")
     return {"url": url, "internal": (e.get("CMS_OFFICE_INTERNAL") or url).rstrip("/"),
             "app_url": (e.get("CMS_OFFICE_APP_URL") or "").rstrip("/"), "secret": e.get("CMS_OFFICE_JWT_SECRET") or "",
-            "max": int(e.get("CMS_OFFICE_MAX") or 20)}
+            "max": int(e.get("CMS_OFFICE_MAX") or 20),
+            "key_prefix": re.sub(r"[^0-9A-Za-z._=]", "", e.get("CMS_OFFICE_KEY_PREFIX") or "")[:40]}
 
 
 def ready() -> bool:
@@ -97,9 +101,16 @@ def ds_payload(body: dict, auth_header: str, secret: str) -> dict:
 
 
 # ------------------------------------------------------------------ konfigurasi editor
+def key_stem(co_id: int) -> str:
+    """Bagian tetap document.key utk check-out ini (tanpa nomor sesi): `<awalan-tenant>-co<id>-s`."""
+    pre = cfg()["key_prefix"]
+    return (f"{pre}-" if pre else "") + f"co{int(co_id)}-s"
+
+
 def doc_key(co: dict) -> str:
-    """Kunci dokumen DS: unik per check-out + sesi (bertambah tiap sesi ditutup, lihat BlockStore.co_close_session)."""
-    return re.sub(r"[^0-9A-Za-z._=-]", "", f"co{co['id']}-s{co.get('rev', 0)}")[:120]
+    """Kunci dokumen DS: unik per TENANT + check-out + sesi (sesi bertambah tiap sesi ditutup, lihat BlockStore.co_close_session).
+    Karakter diizinkan DS: 0-9 a-z A-Z . = _ -  (maks 128)."""
+    return re.sub(r"[^0-9A-Za-z._=-]", "", f"{key_stem(co['id'])}{co.get('rev', 0)}")[:120]
 
 
 def editor_config(co: dict, user: dict, file_url: str, cb_url: str, lang: str = "id") -> dict:

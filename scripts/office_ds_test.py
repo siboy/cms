@@ -83,6 +83,7 @@ def cli(uid):
 HD = {"X-CMS": "1"}
 mgr, pic, lain, cici, anon = cli(1), cli(2), cli(3), cli(4), cli(0)
 os.environ["CMS_MODULES"] = "office_edit"
+os.environ["CMS_OFFICE_KEY_PREFIX"] = "tenA"
 for k in ("CMS_OFFICE_URL", "CMS_OFFICE_INTERNAL", "CMS_OFFICE_APP_URL", "CMS_OFFICE_JWT_SECRET", "CMS_OFFICE_MAX"): os.environ.pop(k, None)
 office_api.WAIT_S = 1.5
 
@@ -108,6 +109,14 @@ ok(pic.get(f"/api/docs/{D}/checkouts").get_json()["office_ready"] is False, "off
 os.environ.update(CMS_OFFICE_URL="http://ds.example", CMS_OFFICE_INTERNAL=f"http://127.0.0.1:{PORT}", CMS_OFFICE_APP_URL="http://app.internal:5000", CMS_OFFICE_JWT_SECRET=SECRET)
 ok(pic.get(f"/api/docs/{D}/checkouts").get_json()["office_ready"] is True, "office_ready=true setelah env diisi")
 
+print("1b. awalan key per tenant (DS bersama)")
+ok(ods.doc_key({"id": 5, "rev": 2}) == "tenA-co5-s2", "key = <awalan>-co<id>-s<sesi>")
+os.environ["CMS_OFFICE_KEY_PREFIX"] = "tenB"
+ok(ods.doc_key({"id": 5, "rev": 2}) == "tenB-co5-s2" and ods.doc_key({"id": 5, "rev": 2}) != "tenA-co5-s2", "tenant lain, id sama -> key BERBEDA (tak bertabrakan di DS)")
+os.environ["CMS_OFFICE_KEY_PREFIX"] = "te/n C!"
+ok(ods.doc_key({"id": 5, "rev": 0}) == "tenC-co5-s0", "awalan disanitasi ke karakter yang diizinkan DS")
+os.environ["CMS_OFFICE_KEY_PREFIX"] = "tenA"
+
 print("2. office-config")
 r = anon.get(f"/api/checkouts/{CO}/office-config"); ok(r.status_code == 401, "tanpa login 401")
 class NoPic: pass
@@ -117,7 +126,7 @@ r = pic.get(f"/api/checkouts/{CO}/office-config"); j = r.get_json()
 ok(r.status_code == 200 and j["docServer"] == "http://ds.example" and j["is_owner"] and j["can_finish"], "pemilik: 200 + docServer")
 conf = j["config"]
 dec = ods.jwt_decode(conf["token"], SECRET)
-ok(dec["document"]["key"] == f"co{CO}-s0" and dec["document"]["key"] == conf["document"]["key"], "config bertanda tangan JWT, key = co<id>-s<sesi>")
+ok(dec["document"]["key"] == f"tenA-co{CO}-s0" and dec["document"]["key"] == conf["document"]["key"], "config bertanda tangan JWT, key = co<id>-s<sesi>")
 ok(conf["document"]["permissions"]["review"] is False and conf["editorConfig"]["customization"]["comments"] is False, "track-changes & komentar Word dimatikan")
 ok(conf["document"]["url"].startswith("http://app.internal:5000/api/office/file/") and "?t=" in conf["document"]["url"], "URL berkas = alamat internal app + token")
 ok(conf["editorConfig"]["callbackUrl"].startswith("http://app.internal:5000/api/office/callback/"), "callbackUrl internal")
@@ -141,18 +150,20 @@ r = anon.get(f"/api/office/file/{CO}?t={tok}", headers={"Authorization": "Bearer
 
 print("4. callback")
 co0 = s.get_checkout(CO)
-r = cb(anon, CO, {"status": 1, "key": f"co{CO}-s0"}, sign=False); ok(r.status_code == 403, "tanpa JWT DS 403")
-r = cb(anon, CO, {"status": 1, "key": f"co{CO}-s0"}, t="ngawur"); ok(r.status_code == 403, "token link ngawur 403")
-r = cb(anon, CO, {"status": 1, "key": "co999-s0"}); ok(r.status_code == 403, "key bukan milik check-out 403")
-r = cb(anon, CO, {"status": 1, "key": f"co{CO}-s0"}); ok(r.status_code == 200 and r.get_json()["error"] == 0, "status 1 -> {error:0}")
-r = cb(anon, CO, {"status": 1, "key": f"co{CO}-s0"}, hdr=False); ok(r.status_code == 200, "JWT di body (field token) juga diterima")
+r = cb(anon, CO, {"status": 1, "key": f"tenA-co{CO}-s0"}, sign=False); ok(r.status_code == 403, "tanpa JWT DS 403")
+r = cb(anon, CO, {"status": 1, "key": f"tenA-co{CO}-s0"}, t="ngawur"); ok(r.status_code == 403, "token link ngawur 403")
+r = cb(anon, CO, {"status": 1, "key": "tenA-co999-s0"}); ok(r.status_code == 403, "key bukan milik check-out 403")
+r = cb(anon, CO, {"status": 1, "key": f"tenB-co{CO}-s0"}); ok(r.status_code == 403, "callback berkey milik TENANT LAIN (id sama) ditolak")
+r = cb(anon, CO, {"status": 1, "key": f"co{CO}-s0"}); ok(r.status_code == 403, "callback tanpa awalan tenant ditolak")
+r = cb(anon, CO, {"status": 1, "key": f"tenA-co{CO}-s0"}); ok(r.status_code == 200 and r.get_json()["error"] == 0, "status 1 -> {error:0}")
+r = cb(anon, CO, {"status": 1, "key": f"tenA-co{CO}-s0"}, hdr=False); ok(r.status_code == 200, "JWT di body (field token) juga diterima")
 def mod1(d):
     p = next(p for p in d.paragraphs if p.text.startswith("Paragraf kedua"))
     for x in p.runs[1:]: x._r.getparent().remove(x._r)
     p.runs[0].text = "Paragraf kedua tentang lokasi studi di Kabupaten Contoh."
 STUB["files"]["/cache/files/data/r1/output.docx"] = edited_docx(s.get_checkout(CO), mod1)
 before = {k: s.get_block(v)["version"] for k, v in I.items()}
-r = cb(anon, CO, {"status": 6, "key": f"co{CO}-s0", "url": "http://evil.example.com:9/cache/files/data/r1/output.docx?md5=x"})
+r = cb(anon, CO, {"status": 6, "key": f"tenA-co{CO}-s0", "url": "http://evil.example.com:9/cache/files/data/r1/output.docx?md5=x"})
 ok(r.status_code == 200 and r.get_json()["error"] == 0, "status 6 diterima")
 ok(any(p.startswith("/cache/files/data/r1/output.docx") for p in STUB["paths"]), "SSRF: host pada url diabaikan, diunduh dari DS internal")
 ok(s.get_block(I["b2"])["text"].endswith("Kabupaten Contoh."), "forcesave (6) -> blok diubah")
@@ -160,19 +171,19 @@ ok(s.get_block(I["b1"])["version"] == before["b1"] and s.get_block(I["c1"])["ver
 c1 = s.get_checkout(CO)
 ok(c1["status"] == "active" and c1["mrev"] == co0["mrev"] + 1 and c1["rev"] == 0 and not c1["last_error"], "check-out tetap aktif, mrev+1, sesi sama")
 ok("checkout" in EV, "event realtime disiarkan")
-r = cb(anon, CO, {"status": 2, "key": f"co{CO}-s0", "url": "http://x/cache/files/data/r1/output.docx"})
+r = cb(anon, CO, {"status": 2, "key": f"tenA-co{CO}-s0", "url": "http://x/cache/files/data/r1/output.docx"})
 c2 = s.get_checkout(CO)
 ok(c2["rev"] == 1 and c2["status"] == "active" and c2["mrev"] == c1["mrev"] + 1, "status 2: merge + sesi ditutup (rev+1), kunci tetap")
-ok(ods.doc_key(c2) == f"co{CO}-s1", "key sesi berikutnya berganti")
-r = cb(anon, CO, {"status": 4, "key": f"co{CO}-s1"}); ok(s.get_checkout(CO)["rev"] == 2, "status 4 menutup sesi tanpa merge")
+ok(ods.doc_key(c2) == f"tenA-co{CO}-s1", "key sesi berikutnya berganti")
+r = cb(anon, CO, {"status": 4, "key": f"tenA-co{CO}-s1"}); ok(s.get_checkout(CO)["rev"] == 2, "status 4 menutup sesi tanpa merge")
 STUB["files"]["/cache/bad.docx"] = b"bukan docx"
-r = cb(anon, CO, {"status": 2, "key": f"co{CO}-s2", "url": "http://x/cache/bad.docx"})
+r = cb(anon, CO, {"status": 2, "key": f"tenA-co{CO}-s2", "url": "http://x/cache/bad.docx"})
 c3 = s.get_checkout(CO)
 ok(r.status_code == 200 and c3["last_error"] and "gabung gagal" in c3["last_error"], f"gabung gagal -> galat dicatat, DS tetap dijawab {{error:0}}")
 ok(os.path.isfile(os.path.join(W, "office", "rescue", f"co{CO}-last.docx")), "berkas Office diselamatkan")
 ok(pic.get(f"/api/checkouts/{CO}/rescue").status_code == 200, "pemilik dapat mengunduh cadangan")
 ok(lain.get(f"/api/checkouts/{CO}/rescue").status_code in (403, 404), "orang lain tidak")
-r = cb(anon, CO, {"status": 7, "key": f"co{CO}-s3"}); ok("gagal menyimpan" in s.get_checkout(CO)["last_error"], "status 7 -> galat tercatat")
+r = cb(anon, CO, {"status": 7, "key": f"tenA-co{CO}-s3"}); ok("gagal menyimpan" in s.get_checkout(CO)["last_error"], "status 7 -> galat tercatat")
 
 print("5. konkurensi merge")
 cur = s.get_checkout(CO)
@@ -206,7 +217,7 @@ ok(r.status_code == 200 and r.get_json()["checkout"]["status"] == "merged", f"fi
 ok(s.get_block(I["b1"])["text"].endswith("rumah tangga."), "perubahan terakhir ikut tergabung sebelum selesai")
 ok([c["c"] for c in STUB["cmds"]] == ["forcesave", "drop"], "urutan perintah: forcesave lalu drop sesi")
 r = pic.post(f"/api/checkouts/{CO}/finish", json={}, headers=HD); ok(r.status_code == 404, "selesai dua kali 404")
-r = cb(anon, CO, {"status": 2, "key": f"co{CO}-s3", "url": "http://x/cache/fin.docx"}); ok(r.status_code == 200 and r.get_json()["error"] == 0, "callback sesudah selesai diabaikan (error:0)")
+r = cb(anon, CO, {"status": 2, "key": f"tenA-co{CO}-s3", "url": "http://x/cache/fin.docx"}); ok(r.status_code == 200 and r.get_json()["error"] == 0, "callback sesudah selesai diabaikan (error:0)")
 STUB["cmd_hook"] = None
 
 print("7. finish ditolak bila ada galat gabung")

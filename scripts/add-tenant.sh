@@ -69,6 +69,10 @@ if [ ! -f "$DEST/.env" ]; then
   else
     echo "[INFO] $BASE/_shared/mail.env tidak ada -> SMTP kosong (isi lewat scripts/set-smtp.sh)"
   fi
+  # DS OnlyOffice bersama: bila sudah dipasang (scripts/office-ds.sh up), tenant baru diberi env-nya; sambungkan jaringan dgn `office-ds.sh attach`
+  if [ -f "$BASE/_shared/office.env" ]; then
+    echo "[INFO] DS OnlyOffice bersama tersedia -> jalankan setelah tenant naik: bash $REPO/scripts/office-ds.sh attach $SLUG   (lalu aktifkan modul office_edit)"
+  fi
   echo "[OK] .env baru: $DEST/.env (chmod 600, sandi acak)"
 else
   echo "[OK] .env sudah ada, tidak diubah"
