@@ -85,8 +85,21 @@ CREATE TABLE IF NOT EXISTS cms_section_checkout (
     first_id INTEGER NOT NULL, last_id INTEGER NOT NULL, level INTEGER NOT NULL DEFAULT 1, title TEXT,
     status TEXT NOT NULL DEFAULT 'active', created_by TEXT, created_at TEXT, expires_at TEXT,
     ended_by TEXT, ended_at TEXT, base TEXT, note TEXT,
-    rev INTEGER NOT NULL DEFAULT 0, mrev INTEGER NOT NULL DEFAULT 0, seen_at TEXT, last_error TEXT, last_merge_at TEXT);
+    rev INTEGER NOT NULL DEFAULT 0, mrev INTEGER NOT NULL DEFAULT 0, seen_at TEXT, last_error TEXT, last_merge_at TEXT,
+    chg_seen INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_co_doc ON cms_section_checkout(doc_id, status);
+"""
+CO_MERGE_DDL_SQLITE = """
+CREATE TABLE IF NOT EXISTS cms_office_merge (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER NOT NULL, co_id INTEGER, root_id INTEGER, title TEXT,
+    merged_at TEXT, merged_by TEXT, authors TEXT, via TEXT, report TEXT, detail TEXT);
+CREATE INDEX IF NOT EXISTS idx_om_doc ON cms_office_merge(doc_id, id);
+"""
+CO_MERGE_DDL_MYSQL = """
+CREATE TABLE IF NOT EXISTS cms_office_merge (
+    id INT AUTO_INCREMENT PRIMARY KEY, doc_id INT NOT NULL, co_id INT DEFAULT NULL, root_id INT DEFAULT NULL, title VARCHAR(500) DEFAULT NULL,
+    merged_at VARCHAR(19) DEFAULT NULL, merged_by VARCHAR(100) DEFAULT NULL, authors VARCHAR(500) DEFAULT NULL, via VARCHAR(12) DEFAULT NULL,
+    report TEXT, detail LONGTEXT, KEY idx_om_doc (doc_id, id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 """
 CO_DDL_MYSQL = """
 CREATE TABLE IF NOT EXISTS cms_section_checkout (
@@ -96,7 +109,7 @@ CREATE TABLE IF NOT EXISTS cms_section_checkout (
     created_at VARCHAR(19) DEFAULT NULL, expires_at VARCHAR(19) DEFAULT NULL,
     ended_by VARCHAR(100) DEFAULT NULL, ended_at VARCHAR(19) DEFAULT NULL, base LONGTEXT, note VARCHAR(255) DEFAULT NULL,
     rev INT NOT NULL DEFAULT 0, mrev INT NOT NULL DEFAULT 0, seen_at VARCHAR(19) DEFAULT NULL, last_error VARCHAR(500) DEFAULT NULL,
-    last_merge_at VARCHAR(19) DEFAULT NULL,
+    last_merge_at VARCHAR(19) DEFAULT NULL, chg_seen INT NOT NULL DEFAULT 0,
     KEY idx_co_doc (doc_id, status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 """
 
@@ -577,11 +590,17 @@ class BlockStore:
     def _ensure_co(self, c):
         if not self._co_ready:
             if self.dialect == "sqlite":
-                for st in CO_DDL_SQLITE.split(";"):      # executescript meng-commit transaksi berjalan -> eksekusi satu-satu
+                for st in (CO_DDL_SQLITE + CO_MERGE_DDL_SQLITE).split(";"):      # executescript meng-commit transaksi berjalan -> eksekusi satu-satu
                     if st.strip():
                         self._x(c, st)
+                have = {r[1] for r in c.execute("PRAGMA table_info(cms_section_checkout)").fetchall()}
             else:
                 self._x(c, CO_DDL_MYSQL)
+                self._x(c, CO_MERGE_DDL_MYSQL)
+                have = {r["Field"] for r in self._all(c, "SHOW COLUMNS FROM cms_section_checkout")}
+            for col, ddl in (("chg_seen", "INTEGER NOT NULL DEFAULT 0" if self.dialect == "sqlite" else "INT NOT NULL DEFAULT 0"),):
+                if col not in have:                                   # tabel dibuat versi lama -> tambah kolom baru
+                    self._x(c, f"ALTER TABLE cms_section_checkout ADD COLUMN {col} {ddl}")
             self._co_ready = True
 
     @contextmanager
@@ -652,7 +671,7 @@ class BlockStore:
     def co_close_session(self, co_id: int) -> None:
         with self._tx() as c:
             self._ensure_co(c)
-            self._x(c, "UPDATE cms_section_checkout SET rev=rev+1 WHERE id=?", (co_id,))
+            self._x(c, "UPDATE cms_section_checkout SET rev=rev+1, chg_seen=0 WHERE id=?", (co_id,))
 
     def co_set_error(self, co_id: int, msg: Optional[str]) -> None:
         with self._tx() as c:
@@ -690,6 +709,34 @@ class BlockStore:
             return r["id"] if r else None
         except Exception:                                    # noqa: BLE001  (SQLite uji tanpa cms_users)
             return None
+
+    def office_merge_log(self, c, doc_id: int, co: dict, authors: list, via: str, owner: str, report: dict, detail: dict) -> int:
+        """Catat satu penggabungan Office (di dalam transaksi pemanggil) utk panel 'Lihat perubahan'."""
+        cur = self._x(c, "INSERT INTO cms_office_merge(doc_id,co_id,root_id,title,merged_at,merged_by,authors,via,report,detail) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                      (doc_id, co["id"], co["root_id"], (co.get("title") or "")[:500], _now(), owner, json.dumps(authors, ensure_ascii=False)[:500],
+                       via, json.dumps(report, ensure_ascii=False), json.dumps(detail, ensure_ascii=False)))
+        return cur.lastrowid
+
+    def list_office_merges(self, doc_id: int, limit: int = 30, root_id: Optional[int] = None) -> list[dict]:
+        with self._tx() as c:
+            self._ensure_co(c)
+            sql = "SELECT id, co_id, root_id, title, merged_at, merged_by, authors, via, report FROM cms_office_merge WHERE doc_id=?"
+            args: list = [doc_id]
+            if root_id:
+                sql += " AND root_id=?"; args.append(root_id)
+            rows = self._all(c, sql + " ORDER BY id DESC LIMIT ?", (*args, int(limit)))
+        for r in rows:
+            r["authors"] = json.loads(r["authors"] or "[]"); r["report"] = json.loads(r["report"] or "{}")
+        return rows
+
+    def get_office_merge(self, merge_id: int) -> dict:
+        with self._tx() as c:
+            self._ensure_co(c)
+            r = self._one(c, "SELECT * FROM cms_office_merge WHERE id=?", (merge_id,))
+        if not r:
+            raise KeyError(f"gabungan Office {merge_id} tidak ada")
+        r["authors"] = json.loads(r["authors"] or "[]"); r["report"] = json.loads(r["report"] or "{}"); r["detail"] = json.loads(r["detail"] or "{}")
+        return r
 
     def office_revert(self, d: dict, undo: bool, user: str) -> None:
         """Urungkan (undo=True) / ulangi satu merge Office (data jurnal `office_merge`: upd[{id,old,new}], ins[ids], del[ids]) dalam
@@ -758,8 +805,10 @@ class BlockStore:
                 (r["id"], r["version"], r["text"], r["data"] if isinstance(r["data"], str) else json.dumps(r["data"]),
                  r.get("updated_by") or "", _now(), f"{note} oleh {user}".strip()))
 
-    def _mutate_in(self, c, block_id: int, user: str, expected_version: Optional[int], sets: dict, note: str = ""):
-        """Isi _mutate di dalam transaksi `c` milik pemanggil (supaya beberapa blok bisa diubah SEKALIGUS atau tidak sama sekali)."""
+    def _mutate_in(self, c, block_id: int, user: str, expected_version: Optional[int], sets: dict, note: str = "", by: Optional[str] = None):
+        """Isi _mutate di dalam transaksi `c` milik pemanggil (supaya beberapa blok bisa diubah SEKALIGUS atau tidak sama sekali).
+        `by` = pelaku yang dicatat (updated_by + catatan riwayat) bila berbeda dari `user` yang dipakai utk cek lock (mis. gabungan Office:
+        pelaku = penyunting di OnlyOffice, bukan pemilik check-out)."""
         r = self._one(c, "SELECT * FROM cms_blocks WHERE id=?", (block_id,))
         if not r:
             raise KeyError(f"blok {block_id} tidak ada")
@@ -767,10 +816,11 @@ class BlockStore:
         self._check_range(c, r["doc_id"], r["seq"])
         if expected_version is not None and r["version"] != expected_version:
             raise ConflictError(f"blok {block_id} sudah versi {r['version']} (Anda memegang {expected_version})")
-        self._snapshot(c, r, user, note)
+        who = by or user
+        self._snapshot(c, r, who, note)
         cols = ", ".join(f"{k}=?" for k in sets) + ", version=version+1, updated_by=?, updated_at=?"
         cur = self._x(c, f"UPDATE cms_blocks SET {cols} WHERE id=? AND version=?",
-                      (*sets.values(), user, _now(), block_id, r["version"]))
+                      (*sets.values(), who, _now(), block_id, r["version"]))
         if cur.rowcount == 0:
             raise ConflictError(f"blok {block_id} diubah pihak lain saat proses")
         return r["version"] + 1
@@ -1538,7 +1588,8 @@ class BlockStore:
 
     def _insert_in(self, c, doc_id: int, after_id: Optional[int], kind: str, text: str = "", level: int = 0,
                    data: Optional[dict] = None, part: Optional[str] = None, user: str = "") -> int:
-        """Isi insert_block di dalam transaksi `c` milik pemanggil (mesin merge Office menyisipkan banyak blok atomik)."""
+        """Isi insert_block di dalam transaksi `c` milik pemanggil (mesin merge Office menyisipkan banyak blok atomik).
+        `user` = pelaku yang dicatat (updated_by + riwayat)."""
         if kind not in KINDS:
             raise ValueError(f"kind harus salah satu {sorted(KINDS)}")
         if kind == "heading" and not 1 <= level <= 4:

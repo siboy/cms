@@ -901,5 +901,23 @@ CREATE TABLE IF NOT EXISTS cms_section_checkout (
     seen_at     VARCHAR(19) DEFAULT NULL,             -- terakhir editor Office terlihat (heartbeat/callback) -> kuota koneksi DS
     last_error  VARCHAR(500) DEFAULT NULL,
     last_merge_at VARCHAR(19) DEFAULT NULL,
+    chg_seen    INT NOT NULL DEFAULT 0,               -- jumlah perubahan DS (history.changes) yang sudah diatribusikan dlm sesi ini
     KEY idx_co_doc (doc_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- riwayat penggabungan Office per dokumen utk panel "Lihat perubahan" (siapa mengubah apa; cuplikan teks lama/baru per blok).
+CREATE TABLE IF NOT EXISTS cms_office_merge (
+    id        INT AUTO_INCREMENT PRIMARY KEY,
+    doc_id    INT NOT NULL,
+    co_id     INT DEFAULT NULL,
+    root_id   INT DEFAULT NULL,
+    title     VARCHAR(500) DEFAULT NULL,
+    merged_at VARCHAR(19) DEFAULT NULL,
+    merged_by VARCHAR(100) DEFAULT NULL,                 -- pemilik check-out
+    authors   VARCHAR(500) DEFAULT NULL,                 -- JSON: penyunting yang punya perubahan di interval ini (dari DS history.changes)
+    via       VARCHAR(12) DEFAULT NULL,                  -- office | upload
+    report    TEXT,
+    detail    LONGTEXT,                                  -- JSON: upd[{id,kind,old,new}], ins[{id,kind,text}], del[{id,kind,text}]
+    KEY idx_om_doc (doc_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+

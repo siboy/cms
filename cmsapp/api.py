@@ -496,7 +496,8 @@ def upload_checkout(co_id):
         return jsonify(report=plan["report"], preview=True)
     keep = request.args.get("keep") == "1"
     try:
-        data = office_merge.apply_merge(S(), co, plan, g.user["username"], keep=keep, expect_mrev=co.get("mrev"))
+        data = office_merge.apply_merge(S(), co, plan, g.user["username"], keep=keep, expect_mrev=co.get("mrev"),
+                                        authors=[g.user["username"]], via="upload")
     except office_merge.MergeError as e:
         return jsonify(error=str(e), code="merge_rejected"), 422
     rp = plan["report"]

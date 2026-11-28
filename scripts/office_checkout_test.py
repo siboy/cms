@@ -95,5 +95,19 @@ co3 = s.checkout_section(D, I["hA"], "budi", ttl_hours=-1)
 ok(s.list_checkouts(D) == [], "check-out kedaluwarsa tak mengunci")
 ok(s.update_block(I["a1"], "ani", text="A1 kedaluwarsa ok", expected_version=2) == 3, "edit boleh setelah kedaluwarsa")
 
+print("9. migrasi tabel check-out versi lama (tanpa kolom chg_seen)")
+import sqlite3
+d2 = tempfile.mkdtemp(); db2 = os.path.join(d2, "old.db")
+s2 = bs.open_sqlite(db2)
+with s2._tx() as c:
+    s2._x(c, "INSERT INTO cms_documents(filename) VALUES ('t')")
+    s2._x(c, "DROP TABLE IF EXISTS cms_section_checkout")
+    s2._x(c, "CREATE TABLE cms_section_checkout (id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER NOT NULL, root_id INTEGER NOT NULL, first_id INTEGER NOT NULL, last_id INTEGER NOT NULL, level INTEGER NOT NULL DEFAULT 1, title TEXT, status TEXT NOT NULL DEFAULT 'active', created_by TEXT, created_at TEXT, expires_at TEXT, ended_by TEXT, ended_at TEXT, base TEXT, note TEXT, rev INTEGER NOT NULL DEFAULT 0, mrev INTEGER NOT NULL DEFAULT 0, seen_at TEXT, last_error TEXT, last_merge_at TEXT)")
+h2 = s2.insert_block(1, None, "heading", "BAB", 1, part="body", user="u"); s2.insert_block(1, h2, "paragraph", "isi", user="u")
+co_old = s2.checkout_section(1, h2, "budi")
+ok(co_old["chg_seen"] == 0, "kolom chg_seen ditambahkan otomatis ke tabel lama (ALTER), baris tetap utuh")
+with s2._tx() as c:
+    ok(s2._one(c, "SELECT COUNT(*) n FROM cms_office_merge")["n"] == 0, "tabel cms_office_merge dibuat otomatis")
+
 print(f"\n{N[0]} lulus, {N[1]} gagal")
 sys.exit(1 if N[1] else 0)

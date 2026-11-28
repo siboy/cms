@@ -273,5 +273,72 @@ ok(r1["error"] == 0 and r2["error"] == 0 and not c5["last_error"], f"forcesave +
 ok(s.get_block(I["b1"])["text"].endswith("zS zA") and s.get_block(I["b2"])["text"].endswith("zB"), "snapshot terakhir (lengkap) menang; kedua edit ada")
 s.end_checkout(co5["id"], "pic")
 
+print("11. atribusi per penyunting (history.changes DS) + riwayat gabungan")
+co6 = s.checkout_section(D, I["hB"], "pic")
+KEY6 = ods.doc_key(co6)
+def snap6(texts):
+    def mut(d):
+        ps = [p for p in d.paragraphs if p.style.name != "Heading 1" and p.text.strip()]
+        for p, t in zip(ps, texts):
+            if t is None: continue
+            for x in p.runs[1:]: x._r.getparent().remove(x._r)
+            p.runs[0].text = t
+    return edited_docx(s.get_checkout(co6["id"]), mut)
+def chg(*names): return {"serverVersion": "x", "changes": [{"created": "2026-11-28 10:00:0%d" % i, "user": {"id": str(i), "name": n}} for i, n in enumerate(names)]}
+def post6(url, status, history=None, key=None):
+    payload = {"status": status, "key": key or KEY6, "url": "http://x" + url}
+    if history is not None: payload["history"] = history
+    return cb(cli(0), co6["id"], payload).get_json()
+Q1 = s.get_block(I["b1"])["text"]; Q2 = s.get_block(I["b2"])["text"]
+n0 = len(s.list_office_merges(D))
+STUB["files"]["/cache/m1.docx"] = snap6([Q1 + " tambahan", None])
+r = post6("/cache/m1.docx", 6, chg("pic", "cici", "pic"))
+c6 = s.get_checkout(co6["id"])
+ok(r["error"] == 0 and not c6["last_error"], f"gabungan pertama diterima ({c6['last_error']})")
+ok(s.get_block(I["b1"])["text"].endswith("tambahan") and s.get_block(I["b1"])["version"] > 0, "blok berubah")
+with s._tx() as c:
+    ub = s._one(c, "SELECT updated_by FROM cms_blocks WHERE id=?", (I["b1"],))["updated_by"]
+ok(ub == "pic, cici", f"pelaku blok = penyunting di interval (dua orang -> 'pic, cici'): {ub}")
+ms = s.list_office_merges(D)
+ok(len(ms) == n0 + 1 and ms[0]["authors"] == ["pic", "cici"] and ms[0]["merged_by"] == "pic" and ms[0]["via"] == "office", "riwayat gabungan: penyunting [pic, cici], pemilik pic")
+ok(c6["chg_seen"] == 3, f"chg_seen = 3 ({c6['chg_seen']})")
+STUB["files"]["/cache/m2.docx"] = snap6([Q1 + " tambahan", Q2 + " dari cici"])
+r = post6("/cache/m2.docx", 6, chg("pic", "cici", "pic", "cici", "cici"))
+with s._tx() as c:
+    ub2 = s._one(c, "SELECT updated_by FROM cms_blocks WHERE id=?", (I["b2"],))["updated_by"]
+    ub1 = s._one(c, "SELECT updated_by FROM cms_blocks WHERE id=?", (I["b1"],))["updated_by"]
+ok(ub2 == "cici", f"interval kedua hanya cici -> blok P2 atas nama cici saja: {ub2}")
+ok(ub1 == "pic, cici", "blok P1 (tak berubah di interval ini) tetap atas nama pelaku sebelumnya")
+ms = s.list_office_merges(D)
+ok(ms[0]["authors"] == ["cici"] and len(ms) == n0 + 2 and s.get_checkout(co6["id"])["chg_seen"] == 5, "riwayat kedua: [cici]; chg_seen = 5")
+STUB["files"]["/cache/m3.docx"] = snap6([Q1 + " tambahan", Q2 + " dari cici"])
+n1 = len(s.list_office_merges(D))
+post6("/cache/m3.docx", 2, chg("pic", "cici", "pic", "cici", "cici"))
+c6 = s.get_checkout(co6["id"])
+ok(len(s.list_office_merges(D)) == n1 and c6["rev"] == 1 and c6["chg_seen"] == 0, "status 2 tanpa selisih: tak ada riwayat baru; sesi ditutup (rev+1, chg_seen=0)")
+KEY6b = ods.doc_key(c6)
+STUB["files"]["/cache/m4.docx"] = snap6([Q1 + " tambahan lagi", Q2 + " dari cici"])
+post6("/cache/m4.docx", 6, chg("pic"), key=KEY6b)
+ms = s.list_office_merges(D)
+ok(ms[0]["authors"] == ["pic"], f"sesi baru: daftar dimulai lagi dari 0 -> [pic] ({ms[0]['authors']})")
+STUB["files"]["/cache/m5.docx"] = snap6([Q1 + " tambahan lagi!", Q2 + " dari cici"])
+post6("/cache/m5.docx", 6, None, key=KEY6b)
+ms = s.list_office_merges(D)
+ok(ms[0]["authors"] == ["pic"] and ms[0]["merged_by"] == "pic", "tanpa history di payload: pelaku = pemilik check-out")
+hist = s.history(I["b1"])
+ok(any("oleh pic, cici" in (h["note"] or "") for h in hist), "catatan riwayat blok memuat 'office oleh pic, cici'")
+
+print("12. API panel Lihat perubahan")
+r = mgr.get(f"/api/docs/{D}/office-changes?limit=10"); j = r.get_json()
+ok(r.status_code == 200 and len(j["merges"]) >= 4 and j["merges"][0]["id"] > j["merges"][1]["id"], "daftar: terbaru dulu")
+mid = next(m["id"] for m in j["merges"] if m["authors"] == ["pic", "cici"])
+r = mgr.get(f"/api/office-changes/{mid}"); d = r.get_json()["merge"]
+u = d["detail"]["upd"][0]
+ok(r.status_code == 200 and u["old"] != u["new"] and any(x["t"] == "ins" and "tambahan" in x["s"] for x in u["diff"]), "rincian: teks lama/baru + beda per kata (ins 'tambahan')")
+ok("".join(x["s"] for x in u["diff"] if x["t"] in ("eq", "ins")) == u["new"] and "".join(x["s"] for x in u["diff"] if x["t"] in ("eq", "del")) == u["old"], "diff dapat disusun ulang persis menjadi lama dan baru")
+r = anon.get(f"/api/office-changes/{mid}"); ok(r.status_code == 401, "tanpa login 401")
+r = mgr.get(f"/api/office-changes/999999"); ok(r.status_code == 404, "id tak ada 404")
+s.end_checkout(co6["id"], "pic")
+
 print(f"\n{N[0]} lulus, {N[1]} gagal")
 sys.exit(1 if N[1] else 0)

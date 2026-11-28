@@ -112,7 +112,23 @@ def office_file(co_id):
 
 
 # ------------------------------------------------------------------ callback DS
-def _merge_bytes(co: dict, data: bytes, keep: bool = True) -> dict:
+def _delta_authors(cur: dict, chg: list | None):
+    """Penyunting yang punya perubahan SEJAK gabungan terakhir = entri history.changes DS di luar `chg_seen`. DS mengirim daftar kumulatif sejak
+    sesi dimulai (tiap entri: {created, user:{id,name}}). Return (nama berurutan, total entri). Tanpa riwayat -> (None, None)."""
+    if not chg:
+        return None, None
+    seen = int(cur.get("chg_seen") or 0)
+    new = chg[seen:] if len(chg) >= seen else chg           # daftar lebih pendek dari yang sudah dihitung = sesi baru
+    names: list[str] = []
+    for c in new:
+        u = c.get("user") or {}
+        n = str(u.get("name") or u.get("id") or "").strip()
+        if n and n not in names:
+            names.append(n)
+    return names, len(chg)
+
+
+def _merge_bytes(co: dict, data: bytes, keep: bool = True, chg: list | None = None) -> dict:
     """Gabungkan .docx hasil DS sebagai pemilik check-out. Gagal -> berkas disimpan sbg cadangan & galat dicatat di baris check-out."""
     wd = tempfile.mkdtemp(prefix="co_cb_")
     path = os.path.join(wd, "hasil.docx")
@@ -128,7 +144,9 @@ def _merge_bytes(co: dict, data: bytes, keep: bool = True) -> dict:
             if cur["status"] != "active":
                 return {"sama": 0, "diubah": 0, "baru": 0, "dihapus": 0, "pin": 0, "peringatan": ["check-out sudah selesai"]}
             plan = om.plan_merge(S(), cur, path, os.path.join(wd, f"media{attempt}"))
-            res = om.apply_merge(S(), cur, plan, cur["created_by"], keep=keep, expect_mrev=cur["mrev"])
+            authors, total = _delta_authors(cur, chg)
+            res = om.apply_merge(S(), cur, plan, cur["created_by"], keep=keep, expect_mrev=cur["mrev"],
+                                 authors=authors, via="office", chg_total=total)
             last = None
             break
         except (om.MergeError, ConflictError) as e:                          # konflik BASE/mrev/versi blok (dua gabungan menulis blok sama) -> coba lagi dgn BASE segar
@@ -148,7 +166,8 @@ def _merge_bytes(co: dict, data: bytes, keep: bool = True) -> dict:
     if res["upd"] or res["ins"] or res["del"]:
         uid = S().user_id_by_name(co["created_by"])
         g.user = {"id": uid or 0, "username": co["created_by"]}
-        label = (f'Office: bagian “{jn.snip(co["title"] or "", 50)}” disimpan — {rp["diubah"]} diubah, {rp["baru"]} baru, '
+        who = ", ".join(res.get("authors") or [co["created_by"]])
+        label = (f'Office: bagian “{jn.snip(co["title"] or "", 50)}” disimpan oleh {who} — {rp["diubah"]} diubah, {rp["baru"]} baru, '
                  f'{rp["dihapus"]} dihapus')
         if uid:
             try:
@@ -173,10 +192,10 @@ def office_callback(co_id):
     except KeyError:
         return jsonify(error=0)
     status = int(p.get("status") or 0)
-    try:                                                # METADATA callback utk menyelidiki atribusi per penyunting (tanpa url/token)
+    try:                                                # metadata callback utk diagnosis (level info; tanpa url/token)
         h = p.get("history") or {}
         chg = h.get("changes") or []
-        current_app.logger.warning("[office-cb] co=%s status=%s users=%s actions=%s forcesavetype=%s lastsave=%s history_keys=%s n_changes=%s change_users=%s",
+        current_app.logger.info("[office-cb] co=%s status=%s users=%s actions=%s forcesavetype=%s lastsave=%s history_keys=%s n_changes=%s change_users=%s",
                                    co_id, status, p.get("users"), p.get("actions"), p.get("forcesavetype"), p.get("lastsave"), sorted(h.keys()),
                                    len(chg), sorted({(c.get("user") or {}).get("name", "?") for c in chg}))
     except Exception as e:                              # noqa: BLE001
@@ -190,7 +209,7 @@ def office_callback(co_id):
         S().co_seen(co_id)
     elif status in (2, 6):                                                    # 2 = semua penyunting menutup; 6 = forcesave
         try:
-            _merge_bytes(co, ods.download(p["url"]), keep=True)
+            _merge_bytes(co, ods.download(p["url"]), keep=True, chg=(p.get("history") or {}).get("changes"))
         except Exception as e:                                               # noqa: BLE001
             current_app.logger.warning("office callback merge check-out %s: %r", co_id, e)
         if status == 2:
@@ -281,6 +300,52 @@ def office_rescue(co_id):
     if not os.path.isfile(p):
         raise KeyError("tidak ada berkas cadangan")
     return send_file(p, as_attachment=True, download_name=f"cadangan-{co_id}.docx")
+
+
+# ------------------------------------------------------------------ panel "Lihat perubahan"
+def word_diff(old: str, new: str) -> list[dict]:
+    """Beda per kata: [{t:'eq'|'del'|'ins', s:teks}] (spasi ikut token supaya hasil bisa disambung kembali)."""
+    import difflib
+    import re
+    a, b = re.findall(r"\s+|\S+", old or ""), re.findall(r"\s+|\S+", new or "")
+    out: list[dict] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            out.append({"t": "eq", "s": "".join(a[i1:i2])})
+        else:
+            if i2 > i1:
+                out.append({"t": "del", "s": "".join(a[i1:i2])})
+            if j2 > j1:
+                out.append({"t": "ins", "s": "".join(b[j1:j2])})
+    return out
+
+
+def _can_see_merges() -> bool:
+    from cmsapp.api import view_restricted
+    return not view_restricted()          # pengguna yang hanya boleh melihat bagian tugasnya tak melihat riwayat gabungan seluruh dokumen
+
+
+@bp.get("/docs/<int:doc_id>/office-changes")
+@auth.require()
+def office_changes(doc_id):
+    """Daftar penggabungan Office dokumen ini (terbaru dulu): siapa (penyunting + pemilik check-out), kapan, bagian mana, ringkasan jumlah."""
+    if not _can_see_merges():
+        return jsonify(merges=[])
+    lim = max(1, min(int(request.args.get("limit", 30)), 100))
+    return jsonify(merges=S().list_office_merges(doc_id, lim, root_id=request.args.get("root_id", type=int)))
+
+
+@bp.get("/office-changes/<int:merge_id>")
+@auth.require()
+def office_change_detail(merge_id):
+    """Rincian satu gabungan: per blok teks lama -> baru (beda per kata untuk blok yang diubah), blok baru, blok dihapus."""
+    m = S().get_office_merge(merge_id)
+    if not auth.can_view_doc(m["doc_id"]) or not _can_see_merges():
+        abort(404, description=f"gabungan Office {merge_id} tidak ada")
+    d = m["detail"]
+    for u in d.get("upd", []):
+        u["diff"] = word_diff(u.get("old", ""), u.get("new", ""))
+    return jsonify(merge=m)
 
 
 # ------------------------------------------------------------------ penyapu (worker)

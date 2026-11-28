@@ -41,7 +41,7 @@ async function save(auto){if(!modified&&auto)return;st('Menyimpan ke dokumen…'
    try{await j('POST',`/checkouts/${coId}/finish`,{});location.href='/?doc='+docId}
    catch(e){if(e.body&&e.body.can_force){if(confirm(e.message+'\n\nLepas tetap? Perubahan yang gagal digabung hanya tersisa di berkas cadangan.')){try{await j('POST',`/checkouts/${coId}/finish`,{force:true});location.href='/?doc='+docId}catch(e2){st(e2.message,1)}}}else st(e.message,1)}}}
   setInterval(()=>j('POST',`/checkouts/${coId}/heartbeat`).catch(e=>{if(e.status===404||e.status===403)st('Check-out tidak lagi aktif',1)}),120000);
-  setInterval(()=>{if(modified&&Date.now()-lastSave>300000)save(true)},60000);
+  setInterval(()=>{if(modified&&Date.now()-lastSave>30000)save(true)},10000);   // simpan otomatis tiap 30 dtk bila ada perubahan: interval pendek = atribusi penyunting per gabungan lebih tepat
  }catch(e){fail(e.status===401?'Belum login — buka editor blok dulu lalu coba lagi.':e.message)}
 })();
 </script></body></html>

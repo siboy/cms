@@ -286,21 +286,41 @@ def _snap(b: dict) -> dict:
     return {"text": b["text"], "data": b["data"], "kind": b["kind"], "level": b["level"]}
 
 
-def apply_merge(store, co: dict, plan: dict, user: str, keep: bool = False, expect_mrev: Optional[int] = None) -> dict:
+def _brief(b: dict, limit: int = 4000) -> str:
+    """Teks polos ringkas utk panel perubahan: paragraf/judul = teks tanpa markup; tabel = isi sel dipisah ' | '; gambar = [gambar]."""
+    k = b["kind"]
+    if k == "table":
+        t = " | ".join(x.split(":", 1)[1] if ":" in x else x for x in _table_cells(b))
+        t = re.sub(r"(\| )+$", "", t).strip(" |")
+        return ("[tabel] " + t)[:limit]
+    if k == "image":
+        return "[gambar] " + str((b.get("data") or {}).get("alt") or "")[:200]
+    return plain(b.get("text", "") or "").strip()[:limit]
+
+
+def apply_merge(store, co: dict, plan: dict, user: str, keep: bool = False, expect_mrev: Optional[int] = None,
+                authors: Optional[list] = None, via: str = "office", chg_total: Optional[int] = None) -> dict:
     """Terapkan rencana dalam SATU transaksi. keep=False: check-out selesai (status merged); keep=True: tetap berjalan (BASE disegarkan).
-    Return data jurnal {co, upd:[{id,old,new}], ins:[ids], del:[ids]}."""
+    `user` = pemilik check-out (cek lock, jurnal). `authors` = penyunting yang punya perubahan di interval ini (dari DS history.changes,
+    atau pengunggah utk jalur manual): jadi pelaku yang dicatat di updated_by/riwayat blok (satu nama = tepat; beberapa = gabungan,
+    ditulis 'A, B'). `chg_total` = jumlah history.changes DS yang kini sudah diatribusikan.
+    Return data jurnal {co, upd:[{id,old,new}], ins:[ids], del:[ids], authors, merge_id}."""
     doc_id = co["doc_id"]
+    authors = [a for a in (authors or []) if a] or [user]
+    actor = ", ".join(authors)[:100]
     for a in plan["assets"]:                                 # gambar baru dari Office -> aset dokumen (di luar transaksi: butuh tx sendiri)
         store._ingest_image_asset(doc_id, a["path"])
     upd, ins, dele = [], [], []
+    d_upd, d_ins, d_del = [], [], []
     with store.checkout_bypass(co["id"]), store._tx() as c:
         prev: Optional[int] = None
         for op, bb, gg in plan["ops"]:
             if op == "keep":
                 prev = bb["id"]
             elif op == "del":
-                store._mutate_in(c, bb["id"], user, None, {"deleted_at": _now()}, "office: hapus")
+                store._mutate_in(c, bb["id"], user, None, {"deleted_at": _now()}, "office: hapus", by=actor)
                 dele.append(bb["id"])
+                d_del.append({"id": bb["id"], "kind": bb["kind"], "text": _brief(bb)})
             elif op == "upd":
                 data = _new_data(bb["data"], gg)
                 text = "" if gg["kind"] in ("table", "image") else gg["text"]
@@ -314,9 +334,11 @@ def apply_merge(store, co: dict, plan: dict, user: str, keep: bool = False, expe
                     kind = "note"
                 sets = {"text": text, "plain": plain(text), "data": json.dumps(data, ensure_ascii=False),
                         "kind": kind, "level": level}
-                store._mutate_in(c, bb["id"], user, None, sets, "office")
+                store._mutate_in(c, bb["id"], user, None, sets, "office", by=actor)
                 upd.append({"id": bb["id"], "old": _snap(bb),
                             "new": {"text": text, "data": data, "kind": kind, "level": level}})
+                newb = {"kind": kind, "text": text, "data": data}
+                d_upd.append({"id": bb["id"], "kind": kind, "old": _brief(bb), "new": _brief(newb)})
                 prev = bb["id"]
             else:                                            # ins
                 if prev is None:
@@ -324,8 +346,9 @@ def apply_merge(store, co: dict, plan: dict, user: str, keep: bool = False, expe
                 data = _new_data(None, gg)
                 text = "" if gg["kind"] in ("table", "image") else gg["text"]
                 nid = store._insert_in(c, doc_id, prev, gg["kind"], text, gg["level"] if gg["kind"] == "heading" else 0,
-                                       data, None, user)
+                                       data, None, actor)
                 ins.append(nid)
+                d_ins.append({"id": nid, "kind": gg["kind"], "text": _brief({"kind": gg["kind"], "text": text, "data": data})})
                 prev = nid
         # rentang check-out harus mengikuti subtree baru (blok baru di ujung bagian jatuh di luar rentang lama)
         rows = store._all(c, "SELECT id, kind, level, version, text, data, seq FROM cms_blocks WHERE doc_id=? AND deleted_at IS NULL "
@@ -336,12 +359,20 @@ def apply_merge(store, co: dict, plan: dict, user: str, keep: bool = False, expe
         status = "active" if keep else "merged"
         # mrev = kendali konkurensi: dua callback/unggahan bersamaan yang merencanakan dari BASE yang sama -> yang kedua gagal & dibatalkan
         cur = store._x(c, "UPDATE cms_section_checkout SET first_id=?, last_id=?, base=?, status=?, ended_by=?, ended_at=?, "
-                          "mrev=mrev+1, last_merge_at=?, last_error=NULL WHERE id=?" + (" AND mrev=?" if expect_mrev is not None else ""),
-                       (ids[0], ids[-1], json.dumps(base), status, None if keep else user, None if keep else _now(), _now(), co["id"])
+                          "mrev=mrev+1, last_merge_at=?, last_error=NULL" + (", chg_seen=?" if chg_total is not None else "")
+                          + " WHERE id=?" + (" AND mrev=?" if expect_mrev is not None else ""),
+                       (ids[0], ids[-1], json.dumps(base), status, None if keep else user, None if keep else _now(), _now())
+                       + ((chg_total,) if chg_total is not None else ()) + (co["id"],)
                        + ((expect_mrev,) if expect_mrev is not None else ()))
         if cur.rowcount == 0:
             raise MergeError("penggabungan lain sedang/baru saja berjalan untuk check-out ini — dibatalkan, coba lagi")
-    return {"co": co["id"], "upd": upd, "ins": ins, "del": dele}
+        merge_id = None
+        if upd or ins or dele:                               # riwayat utk panel 'Lihat perubahan' (atomik bersama gabungannya)
+            rp = plan["report"]
+            merge_id = store.office_merge_log(c, doc_id, co, authors, via, user,
+                                              {"sama": rp["sama"], "diubah": rp["diubah"], "baru": rp["baru"], "dihapus": rp["dihapus"]},
+                                              {"upd": d_upd, "ins": d_ins, "del": d_del})
+    return {"co": co["id"], "upd": upd, "ins": ins, "del": dele, "authors": authors, "merge_id": merge_id}
 
 
 def _now() -> str:

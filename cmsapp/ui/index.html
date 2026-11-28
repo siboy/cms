@@ -335,6 +335,7 @@ body.jfab #ed{padding-bottom:84px}
  .rgp .rc .pbar i{background:linear-gradient(90deg,#D8B4F8,#A8E6CF)}
  .rgp .rc small{color:#1F2937;font-weight:700}
 }
+.dfi{background:#d1f0d9;color:#0a5a1f;text-decoration:none;border-radius:3px;padding:0 1px}.dfd{background:#ffd9d6;color:#9b1c1c;border-radius:3px;padding:0 1px}@media(prefers-color-scheme:dark){.dfi{background:#12361d;color:#8fe0a4}.dfd{background:#4a1a18;color:#ffa8a0}}
 .blk .oq{margin-top:6px}.blk .oq button{padding:4px 10px;font-size:12px;border-radius:14px;background:transparent;color:var(--mut)}.blk.co{border-left:3px solid #d29922;background:rgba(210,153,34,.07)}.blk .coban{font-size:12px;color:#9a6700;font-weight:600;margin:2px 0}
 </style></head><body>
 <header><b style="display:flex;align-items:center;gap:7px"><img src="/app-icon.svg" style="height:22px;border-radius:5px" alt="">sdrive</b><span id="who"></span><span id="pres" title="online"></span>
@@ -342,7 +343,7 @@ body.jfab #ed{padding-bottom:84px}
 <button id="bmenu" title="Menu" hidden>☰</button>
 <nav id="navbtns">
 <button id="bproj" hidden>Proyek</button>
-<button id="bact" hidden>Aktivitas</button><button id="bgal" hidden>🖼 Galeri</button><button id="bshare" hidden>🔗 Bagikan</button><button id="bopt" hidden>⚙ Opsi ekspor</button><button id="bexp" hidden>Ekspor DOCX</button>
+<button id="bact" hidden>Aktivitas</button><button id="bchg" hidden title="Riwayat gabungan hasil sunting Office: siapa mengubah apa">🔍 Perubahan</button><button id="bgal" hidden>🖼 Galeri</button><button id="bshare" hidden>🔗 Bagikan</button><button id="bopt" hidden>⚙ Opsi ekspor</button><button id="bexp" hidden>Ekspor DOCX</button>
 </nav>
 <div id="kwrap"><button id="bkeb" title="Menu" hidden>⋮</button><div id="kmenu" hidden><button id="badm" hidden>Admin</button><button id="bfiles" hidden>📁 Berkas Saya</button><button id="bdocs" hidden>Dokumen</button><button id="bdata" hidden title="Data desa Kemendagri: indikator, grafik, peta, proyeksi">📊 Data Desa</button><button id="balat" hidden title="Tools Simulator: pustaka rumus AMDAL/UKL-UPL & simulasi lingkungan (pencemaran air/udara, kebisingan)">🧮 Tools Simulator</button><button id="bpriv" hidden>🔐 Privilege</button><button id="btpl" hidden title="Template outline laporan AMDAL / UKL-UPL per jenis kegiatan — cari lalu salin jadi dokumen">📑 Template</button><button id="bcomp" hidden title="Pesan kode perusahaan (tenant sendiri) atau bayar langganan akun anggota">🏢 Perusahaan</button><button id="bstore" hidden title="Beli / lihat lisensi engine hitung & simulasi (per paket waktu atau per laporan)">🛒 Toko Engine</button><a id="bhow" href="/howto">📘 Howto</a><button id="bapk" hidden title="Unduh aplikasi Android (APK) — pasang di HP, lalu masukkan alamat server ini">📱 APK</button><button id="bout" hidden>Keluar</button></div></div>
 </header>
@@ -353,7 +354,7 @@ body.jfab #ed{padding-bottom:84px}
 <script>
 const $=(s,e=document)=>e.querySelector(s), H={'Content-Type':'application/json','X-CMS':'1'};
 let OFC={enabled:false,checkouts:[],me:'',loaded:false};   /* check-out bagian ke Office (GET /docs/<id>/checkouts) */
-async function loadOfc(){try{OFC=await api('GET',`/docs/${doc}/checkouts`)}catch(e){OFC={enabled:false,checkouts:[],me:''}}OFC.loaded=true}
+async function loadOfc(){try{OFC=await api('GET',`/docs/${doc}/checkouts`)}catch(e){OFC={enabled:false,checkouts:[],me:''}}OFC.loaded=true;const bc=$('#bchg');if(bc)bc.hidden=!OFC.enabled}
 async function ofcReady(){if(!OFC.loaded)await loadOfc()}   /* view() sinkron: status Office WAJIB sudah termuat sebelum blok digambar (loadOutline & loadChapter jalan paralel saat buka bab; di jaringan HP yang lambat blok bisa tergambar lebih dulu -> tombol Office tak pernah muncul) */
 let cmts={},openCm=new Set(),me=null,doc=null,chapter=null,section=null,es=null,outline=[],locks={},hb=null,shareTok=null;
 const assetUrl=s=>shareTok?`/api/shared/${shareTok}/asset/${s}`:`/api/docs/${doc}/asset/${s}`;
@@ -1721,7 +1722,7 @@ async function blockNotesDlg(docId,blockId,label){const m=document.createElement
   f.querySelectorAll('[data-done]').forEach(b=>b.onclick=async()=>{try{await api('POST',`/comments/${b.dataset.done}/resolve`,{resolved:b.dataset.cur!=='1'});paint()}catch(x){note(x.message,1)}});
   f.querySelectorAll('[data-delc]').forEach(b=>b.onclick=async()=>{if(confirm('Hapus catatan?')){try{await api('DELETE',`/comments/${b.dataset.delc}`);paint()}catch(x){note(x.message,1)}}})};
  await paint()}
-function closeDoc(){if(typeof journalUnmount==='function')journalUnmount();if(es)es.close();es=null;doc=null;chapter=null;section=null;clearInterval(hb);$('#bexp').hidden=true;$('#bopt').hidden=true;$('#bgal').hidden=true;$('#bshare').hidden=true;$('#pres').textContent=''}
+function closeDoc(){if(typeof journalUnmount==='function')journalUnmount();if(es)es.close();es=null;doc=null;chapter=null;section=null;clearInterval(hb);$('#bexp').hidden=true;$('#bchg').hidden=true;$('#bopt').hidden=true;$('#bgal').hidden=true;$('#bshare').hidden=true;$('#pres').textContent=''}
 /* Mode baca via share link (?share=<token>): TANPA login, read-only, hanya dokumen milik token itu. */
 async function shareView(token){shareTok=token;
  let meta;try{meta=await api('GET',`/shared/${token}`)}
@@ -1884,11 +1885,12 @@ async function coDlg(co){const mine=co.created_by===OFC.me,can=mine||hasPerm('ou
  m.innerHTML=`<div class=dlg><b>📂 Bagian di Office: ${esc(co.title||('#'+co.root_id))}</b>
   <small style="color:var(--mut)">Dipegang <b>${esc(co.created_by)}</b> sejak ${esc(co.created_at)}; berakhir otomatis ${esc(co.expires_at||'-')}.<br>Unduh bagian sebagai .docx, sunting di Word/Office, lalu <b>unggah kembali</b> — perubahan digabung ke blok (blok yang tak diubah tetap utuh beserta komentar & PIC-nya) dan bisa diurungkan dari 🕘 Aktivitas saya. Isi yang tersembunyi/petunjuk template/daftar otomatis/page break tidak ikut diunduh dan tidak berubah.</small>
   <div id=comsg style="font-size:13px">${co.last_error?`<span style="color:#d1242f">⚠ ${esc(co.last_error)}</span>${can?` <a href="/api/checkouts/${co.id}/rescue">⬇ berkas cadangan</a>`:''}`:''}</div>
-  <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">${OFC.office_ready?`<a href="/office/${co.id}" target="_blank" rel="noopener"><button type=button style="font-weight:600">🌐 Buka di OnlyOffice</button></a>`:''}${can?`<a href="/api/checkouts/${co.id}/download" download><button type=button>⬇ Unduh bagian (.docx)</button></a>`:''}
+  <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">${`<button type=button id=cchg>🔍 Perubahan bagian ini</button>`}${OFC.office_ready?`<a href="/office/${co.id}" target="_blank" rel="noopener"><button type=button style="font-weight:600">🌐 Buka di OnlyOffice</button></a>`:''}${can?`<a href="/api/checkouts/${co.id}/download" download><button type=button>⬇ Unduh bagian (.docx)</button></a>`:''}
   ${mine?`<button type=button id=cup style="font-weight:600">⬆ Unggah hasil…</button>`:''}
   ${can?`<button type=button id=crel style="color:#d1242f">${mine?'🔓 Lepas tanpa menggabung':'⚠ Ambil alih (batalkan check-out)'}</button>`:''}<button type=button id=cx>Tutup</button></div></div>`;
  document.body.append(m);m.querySelector('#cx').onclick=()=>m.remove();m.onclick=e=>{if(e.target===m)m.remove()};
  const msg=t=>{m.querySelector('#comsg').innerHTML=t};
+ const cg=m.querySelector('#cchg');if(cg)cg.onclick=()=>changesPanel(co.root_id);
  const rel=m.querySelector('#crel');if(rel)rel.onclick=async()=>{if(!confirm(mine?'Lepas check-out TANPA menggabung? Perubahan di Office yang belum diunggah tidak masuk ke dokumen.':'Ambil alih? Check-out milik '+co.created_by+' dibatalkan; perubahannya di Office tidak masuk ke dokumen.'))return;
   try{await api('DELETE',`/checkouts/${co.id}`);m.remove();await loadOfc();reloadSoon();note('Check-out dilepas')}catch(e){note(e.message,1)}};
  const up=m.querySelector('#cup');if(up)up.onclick=()=>{const f=document.createElement('input');f.type='file';f.accept='.docx';f.onchange=async()=>{
@@ -1899,6 +1901,36 @@ async function coDlg(co){const mine=co.created_by===OFC.me,can=mine||hasPerm('ou
    const go=async keep=>{try{msg('⏳ Menggabungkan…');const x=await post(keep?'?keep=1':'');m.remove();await loadOfc();reloadSoon();note(`Digabung: ${x.report.diubah} diubah, ${x.report.baru} baru, ${x.report.dihapus} dihapus`)}catch(e){msg(`<span style="color:#d1242f">${esc(e.message)}</span>`)}};
    m.querySelector('#cgo').onclick=()=>go(false);m.querySelector('#ckeep').onclick=()=>go(true)}
   catch(e){msg(`<span style="color:#d1242f">${esc(e.message)}</span>`)}};f.click()};}
+/* ===== Panel "Lihat perubahan" (gabungan hasil sunting Office): siapa mengubah apa, beda per kata ===== */
+const dfSeg=(segs)=>segs.map(x=>x.t==='eq'?esc(x.s):x.t==='ins'?`<ins class=dfi>${esc(x.s)}</ins>`:`<del class=dfd>${esc(x.s)}</del>`).join('');
+const KIND_ID={paragraph:'paragraf',heading:'judul',list_item:'butir',caption:'caption',table:'tabel',image:'gambar',note:'catatan'};
+async function changesPanel(rootId){
+ const m=document.createElement('div');m.className='mask';
+ m.innerHTML=`<div class=dlg style="max-width:760px;width:96vw"><b>🔍 Perubahan dari Office${rootId?' — bagian ini':''}</b>
+  <small style="color:var(--mut)">Tiap kali hasil sunting Office digabung ke dokumen. <b>Penyunting</b> = yang punya perubahan di antara dua penyimpanan (dari Document Server): bila hanya satu orang, semua blok di gabungan itu atas namanya; bila beberapa orang menyunting bersamaan, ditulis sebagai gabungan (“A, B”).</small>
+  <select id=chauth style="max-width:240px"><option value="">Semua penyunting</option></select>
+  <div id=chlist style="display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow:auto"></div>
+  <div style="display:flex;justify-content:flex-end"><button type=button id=chx>Tutup</button></div></div>`;
+ document.body.append(m);m.querySelector('#chx').onclick=()=>m.remove();m.onclick=e=>{if(e.target===m)m.remove()};
+ const L=m.querySelector('#chlist');L.textContent='Memuat…';
+ let list=[];
+ try{list=(await api('GET',`/docs/${doc}/office-changes?limit=50${rootId?'&root_id='+rootId:''}`)).merges}catch(e){L.textContent=e.message;return}
+ const sel=m.querySelector('#chauth');[...new Set(list.flatMap(x=>x.authors))].forEach(a=>sel.add(new Option(a,a)));
+ const draw=()=>{const f=sel.value;L.innerHTML='';const rows=list.filter(x=>!f||x.authors.includes(f));
+  if(!rows.length){L.textContent='Belum ada gabungan Office'+(f?' dari '+f:'')+'.';return}
+  rows.forEach(x=>{const r=x.report||{},c=document.createElement('div');c.style.cssText='border:1px solid var(--line);border-radius:8px;padding:8px 10px';
+   c.innerHTML=`<div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;cursor:pointer"><b>👤 ${esc(x.authors.join(', '))}</b><span style="color:var(--mut);font-size:12px">${esc(x.merged_at)} · ${esc(x.title||'')}${x.via==='upload'?' · unggah manual':''}</span>
+    <span style="margin-left:auto;font-size:12px"><b>${r.diubah||0}</b> diubah · <b>${r.baru||0}</b> baru · <b>${r.dihapus||0}</b> dihapus ▾</span></div><div class=chd hidden style="margin-top:8px"></div>`;
+   const head=c.firstElementChild,body=c.querySelector('.chd');
+   head.onclick=async()=>{if(!body.hidden){body.hidden=true;return}body.hidden=false;if(body.dataset.ok)return;body.textContent='Memuat…';
+    try{const d=(await api('GET',`/office-changes/${x.id}`)).merge.detail;let h='';
+     (d.upd||[]).forEach(u=>{h+=`<div style="margin:6px 0"><small style="color:var(--mut)">${KIND_ID[u.kind]||u.kind} diubah</small><div style="line-height:1.5;overflow-wrap:anywhere">${dfSeg(u.diff||[])}</div></div>`});
+     (d.ins||[]).forEach(u=>{h+=`<div style="margin:6px 0"><small style="color:var(--mut)">${KIND_ID[u.kind]||u.kind} baru</small><div style="overflow-wrap:anywhere"><ins class=dfi>${esc(u.text)}</ins></div></div>`});
+     (d.del||[]).forEach(u=>{h+=`<div style="margin:6px 0"><small style="color:var(--mut)">${KIND_ID[u.kind]||u.kind} dihapus</small><div style="overflow-wrap:anywhere"><del class=dfd>${esc(u.text)}</del></div></div>`});
+     body.innerHTML=h||'<small>Tidak ada rincian.</small>';body.dataset.ok=1}catch(e){body.textContent=e.message}};
+   L.append(c)})};
+ sel.onchange=draw;draw()}
+$('#bchg').onclick=()=>changesPanel(null);
 function confirmDelete(b){return new Promise(res=>{const m=document.createElement('div');m.className='mask';
  m.innerHTML=`<div class=dlg><b>🗑 Hapus ${esc(KIND_LABEL[b.kind]||'blok')} ini?</b>
   <div style="border-left:4px solid #d1242f;padding:8px 10px;background:var(--bg);border-radius:6px;font-style:italic;overflow-wrap:anywhere">“${esc(blockSnippet(b))}”</div>
@@ -2275,7 +2307,7 @@ async function edit(el,b){try{await api('POST',`/blocks/${b.id}/lock`);locks[b.i
  const c=document.createElement('button');c.textContent='Batal';c.onclick=async()=>{await done(conflicted);refreshBlock(b.id)};acts.append(s,c)}
 async function hist(el,b){const {history}=await api('GET',`/blocks/${b.id}/history`);let p=el.querySelector('.hist');if(p){p.remove();return}
  p=document.createElement('div');p.className='hist meta';p.style.flexDirection='column';p.style.alignItems='flex-start';
- history.slice().reverse().slice(0,15).forEach(h=>{const r=document.createElement('div');r.innerHTML=`v${h.version} · ${esc(h.changed_by||'')} · ${esc((h.text||'').slice(0,80))} `;
+ history.slice().reverse().slice(0,15).forEach(h=>{const r=document.createElement('div');r.innerHTML=`v${h.version} · ${esc(h.changed_by||'')}${h.note?` <small style="color:var(--mut)">(${esc(h.note)})</small>`:''} · ${esc((h.text||'').slice(0,80))} `;
   if(b.can_edit){const x=document.createElement('button');x.textContent='Kembalikan';x.onclick=()=>api('POST',`/blocks/${b.id}/revert`,{version:h.version}).catch(e=>note(e.message,1));r.append(x)}p.append(r)});el.append(p)}
 async function refreshBlock(id){if(fe&&fe.id===id&&fe.sync)fe.sync();const el=$(`.blk[data-id="${id}"]`);if(!el)return;if(el.classList.contains('edit')&&locks[id])return;
  await loadCmts();try{const {block}=await api('GET',`/blocks/${id}`);if(block.deleted)return el.remove();el.replaceWith(view(block))}catch(e){el.remove()}}
