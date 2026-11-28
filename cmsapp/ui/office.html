@@ -32,7 +32,7 @@ async function save(auto){if(!modified&&auto)return;st('Menyimpan ke dokumen…'
   if(c.last_error)st(c.last_error,1);
   await loadScript(c.docServer+'/web-apps/apps/api/documents/api.js');
   $('#ed').innerHTML='';
-  const cfg=c.config;cfg.events={onDocumentStateChange:e=>{modified=!!e.data},onError:e=>st('Office: '+(e&&e.data&&e.data.errorDescription||'galat'),1),
+  const cfg=c.config;cfg.events={onDocumentStateChange:e=>{modified=true},onError:e=>st('Office: '+(e&&e.data&&e.data.errorDescription||'galat'),1),
    onAppReady:()=>st('Siap')};
   editor=new DocsAPI.DocEditor('ed',cfg);
   $('#bsave').hidden=false;$('#bsave').onclick=()=>save(false);
