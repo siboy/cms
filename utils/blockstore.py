@@ -185,6 +185,8 @@ class BlockStore:
 
     def _x(self, c, sql, params=()):
         cur = c.cursor()
+        if self.ph != "?":
+            sql = sql.replace("%", "%%")        # MySQL: driver memakai % sbg penanda -> % literal (LIKE 'seat:%') wajib di-escape
         cur.execute(sql.replace("?", self.ph), tuple(params))
         return cur
 
