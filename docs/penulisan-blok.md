@@ -48,3 +48,7 @@ Uji: `scripts/blockfix_test.py` (SQLite, 61 cek, jalan di mana saja), `scripts/j
 - `can_edit` di UI hanyalah petunjuk; penegakan sebenarnya di `patch_block` dll. (cek `auth.can_edit` per rute).
 - `doc_id` dari body (bukan path) tak dijangkau `_doc_guard` -> rute seperti `/admin/assign` harus cek `can_view_doc` sendiri.
 - MySQL: `%` literal di SQL harus di-escape (`BlockStore._x`), sudah pernah jadi bug.
+
+## Mode hybrid: edit bagian di Office online (OnlyOffice)
+Satu bagian (H1/H2 + sub-bagian) bisa di-check-out dan disunting di OnlyOffice (atau unduh/unggah .docx) sementara bab lain tetap lewat editor blok; hasil digabung atomik ke blok (id tak berubah tak disentuh, bisa diurungkan, pelaku tercatat, panel "🔍 Perubahan"). Bagian yang di-check-out baca-saja di editor blok (423). Rancangan: `docs/rencana-office-hybrid.md`; operasional/runbook/pemecahan masalah: `docs/office-hybrid-ops.md`.
+

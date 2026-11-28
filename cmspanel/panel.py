@@ -449,6 +449,65 @@ def apply_modules(slug: str, wanted: set, ref: str, by: str = "panel") -> tuple[
     return {"ok": True, "modules": sorted(wanted), "enabled": added, "disabled": removed}, 200
 
 
+# ---------------------------------------------------------------- DS OnlyOffice bersama (editor Office online; scripts/office-ds.sh)
+OFFICE_NAME = "office-shared"
+
+
+def office_script(*args: str, timeout: int = 300) -> tuple[int, str]:
+    return sh(["bash", os.path.join(REPO, "scripts", "office-ds.sh"), *args], timeout=timeout, env={**os.environ, "BASE": BASE})
+
+
+def office_state() -> dict:
+    """Status DS bersama + tiap tenant: tersambung (DS ada di jaringan tenant)? batas editor, modul office_edit aktif?"""
+    rc, out = sh(["docker", "inspect", OFFICE_NAME, "--format", "{{.State.Status}}\t{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}"], timeout=15)
+    ds = {"exists": rc == 0, "status": "", "nets": set()}
+    if rc == 0 and "\t" in out:
+        st, nets = out.strip().split("\t", 1)
+        ds.update(status=st, nets=set(nets.split()))
+    rows = []
+    for slug in tenant_slugs():
+        env = read_env(os.path.join(tenant_dir(slug), ".env"))
+        rows.append({"slug": slug, "attached": f"cms-{slug}_net" in ds["nets"] and bool(env.get("CMS_OFFICE_JWT_SECRET")),
+                     "max": env.get("CMS_OFFICE_MAX") or "", "url": env.get("CMS_OFFICE_URL") or "",
+                     "module": "office_edit" in tenant_modules(env) or "all" == (env.get("CMS_MODULES") or "").strip()})
+    return {"ds": {"exists": ds["exists"], "status": ds["status"]}, "tenants": rows}
+
+
+@app.get("/api/office")
+def api_office():
+    return jsonify(office_state())
+
+
+@app.post("/api/office/up")
+def api_office_up():
+    rc, out = office_script("up", timeout=400)
+    return (jsonify(ok=True, output=out[-600:]) if rc == 0 else (jsonify(error=out[-400:]), 500))
+
+
+@app.post("/api/tenants/<slug>/office")
+def api_tenant_office(slug):
+    """Body: {action: attach|detach, max?: 1..20}. attach: DS masuk jaringan tenant + env + IP tetap app; app+worker tenant DIBUAT ULANG."""
+    tenant_dir(slug)
+    d = request.get_json(silent=True) or {}
+    act = d.get("action")
+    if act == "attach":
+        try:
+            raw = d.get("max")
+            mx = 4 if raw in (None, "") else int(raw)
+        except (TypeError, ValueError):
+            return jsonify(error="max: bilangan 1-20"), 400
+        if not 1 <= mx <= 20:
+            return jsonify(error="max: bilangan 1-20"), 400
+        rc, out = office_script("attach", slug, str(mx))
+    elif act == "detach":
+        rc, out = office_script("detach", slug)
+    else:
+        return jsonify(error="action: attach atau detach"), 400
+    if rc != 0:
+        return jsonify(error=out[-400:]), 500
+    return jsonify(ok=True, state=office_state())
+
+
 @app.get("/api/modules")
 def api_modules():
     return jsonify(modules=mods.MODULES, groups=["Platform", "Engine"])
@@ -963,7 +1022,7 @@ def modules_page():
 .mt .n{font-size:11px;color:var(--mut);margin-top:4px}.bar2{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px}</style>
 <header><a href="/"><button type=button>← Panel</button></a><b>🧩 Fitur &amp; modul per perusahaan</b></header>
 <main><div class=bar2><small>Centang modul yang boleh dipakai tiap perusahaan. Pengguna di perusahaan tersebut <b>hanya bisa memakai modul yang Anda aktifkan di sini</b>; sisanya tampil 🔒. Mengaktifkan modul baru wajib mengisi referensi pembayaran. Simpan per perusahaan (app &amp; worker perusahaan itu dibuat ulang beberapa detik).</small></div>
-<div style="overflow:auto;max-height:calc(100vh - 150px)" id=wrap>memuat…</div></main>
+<div style="overflow:auto;max-height:calc(100vh - 150px)" id=wrap>memuat…</div><div class=card id=office style="margin-top:14px;max-width:880px"><b>📝 Office online (OnlyOffice)</b><div id=ofc>memuat…</div></div></main>
 <script>
 const H={'Content-Type':'application/json','X-PANEL':'1'};
 const api=(m,u,b)=>fetch(u,{method:m,headers:H,body:b?JSON.stringify(b):undefined}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);return j});
@@ -993,6 +1052,19 @@ function draw(){const hl=(location.hash||'').slice(1);let rows='',grp='';
   b.disabled=true;msg.textContent='menerapkan…';
   try{await api('POST',`/api/tenants/${slug}/modules`,{modules:a,payment_ref:document.querySelector(`[data-ref="${slug}"]`).value});await load()}
   catch(e){msg.innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>';b.disabled=false}});}
+async function ofc(){const box=document.querySelector('#ofc');let r;try{r=await api('GET','/api/office')}catch(e){box.textContent=e.message;return}
+ const ds=r.ds;box.innerHTML=`<div style="margin:6px 0">Document Server bersama: ${ds.exists?`<b>${esc(ds.status)}</b>`:'<span style="color:var(--bad)">belum dipasang</span> <button type=button id=dsup>Pasang sekarang</button>'}
+  <small class=d> · satu container dipakai semua perusahaan; kuota ±20 editor bersamaan dibagi lewat "batas" per perusahaan. Modul <code>office_edit</code> tetap diaktifkan di tabel di atas.</small></div>
+  <table class=mt style="width:100%"><thead><tr><th class=f>Perusahaan</th><th>Modul</th><th>Tersambung</th><th>Batas editor</th><th></th></tr></thead><tbody>${r.tenants.map(t=>`<tr><td class=f><b>${esc(t.slug)}</b></td>
+  <td class=c>${t.module?'✅':'🔒'}</td><td class=c>${t.attached?'✅':'—'}</td><td class=c><input data-mx="${esc(t.slug)}" type=number min=1 max=20 value="${esc(t.max||4)}" style="width:64px"></td>
+  <td class=c>${t.attached?`<button type=button data-det="${esc(t.slug)}">Lepas</button>`:`<button class=p type=button data-att="${esc(t.slug)}" ${ds.exists?'':'disabled'}>Sambungkan</button>`}${t.attached?` <button type=button data-att="${esc(t.slug)}">Ubah batas</button>`:''}</td></tr>`).join('')}</tbody></table>
+  <div class=n style="margin-top:6px">Sambungkan/Ubah batas/Lepas membuat <b>app &amp; worker perusahaan itu dibuat ulang</b> beberapa detik (editor Office yang sedang terbuka terputus). IP app dibuat tetap supaya DS tak menuju alamat lama setelah restart.</div><div id=ofm class=n></div>`;
+ const up=document.querySelector('#dsup');if(up)up.onclick=async()=>{up.disabled=true;document.querySelector('#ofm').textContent='memasang DS (bisa beberapa menit)…';try{await api('POST','/api/office/up');ofc()}catch(e){document.querySelector('#ofm').textContent=e.message}};
+ const act=async(slug,action)=>{const m=document.querySelector('#ofm');m.textContent='memproses '+slug+'…';
+  try{await api('POST',`/api/tenants/${slug}/office`,{action,max:+document.querySelector(`[data-mx="${slug}"]`).value});await load();ofc()}catch(e){m.innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>'}};
+ document.querySelectorAll('[data-att]').forEach(b=>b.onclick=()=>{if(confirm(`Sambungkan ${b.dataset.att} ke Office online?\nApp & worker perusahaan ini dibuat ulang beberapa detik.`))act(b.dataset.att,'attach')});
+ document.querySelectorAll('[data-det]').forEach(b=>b.onclick=()=>{if(confirm(`Lepas ${b.dataset.det} dari Office online?`))act(b.dataset.det,'detach')})}
+ofc();
 load();
 </script>""")
 
