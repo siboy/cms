@@ -70,12 +70,16 @@ async def scen_kick(br):
     await pa.click("#bfin")
     try: await pa.wait_for_url("**/?doc=*", timeout=60000); ok(True, "A: Selesai")
     except Exception: ok(False, "A: Selesai")
-    await asyncio.sleep(10)
+    t_end = time.time(); ban = ""
+    while time.time() - t_end < 30:                      # halaman B memeriksa status check-out tiap 15 dtk
+        try:
+            if await pb.locator("#ban:not([hidden])").count(): ban = (await pb.inner_text("#ban")).strip(); break
+        except Exception: pass
+        await asyncio.sleep(1)
     await pb.screenshot(path=f"{D}/out/kick_b_setelah_selesai.png")
-    frb = pb.frame_locator('iframe[name="frameEditor"]')
-    try: modal = await frb.locator(".asc-window, .modal-dlg, #id-critical-error-dialog, .dlg-critical-error").first.inner_text(timeout=3000)
-    except Exception: modal = ""
-    print("   dialog di editor B:", repr(modal[:160]), "| st:", repr((await pb.inner_text('#st')).strip()[:80]), flush=True)
+    print(f"   banner di halaman B ({time.time() - t_end:.0f} dtk setelah Selesai):", repr(ban[:140]), flush=True)
+    ok("TIDAK akan tersimpan" in ban, "B diberi tahu jelas bahwa check-out sudah berakhir (banner merah)")
+    ok(await pb.locator("#bsave").is_disabled(), "tombol Simpan B dinonaktifkan")
     try:
         await type_in(pb, 2, " zB-SESUDAH"); await asyncio.sleep(45)
     except Exception as e:

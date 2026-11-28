@@ -7,21 +7,24 @@ html,body{height:100%;margin:0;font:14px system-ui,sans-serif;background:#f4f5f7
 button,a.btn{font:inherit;padding:5px 10px;border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa;cursor:pointer;text-decoration:none;color:inherit}
 button.pri{background:#1a7f37;border-color:#1a7f37;color:#fff;font-weight:600}
 #st{font-size:12px;color:#57606a}#st.err{color:#d1242f;font-weight:600}
-#wrap{height:calc(100% - 46px)}#ed{height:100%}
+#wrap{height:calc(100% - 46px)}#ban:not([hidden])~#wrap{height:calc(100% - 90px)}#ed{height:100%}
 #msg{padding:30px;text-align:center;color:#57606a}
+#ban{background:#d1242f;color:#fff;padding:8px 14px;font-weight:600;text-align:center}
 </style></head><body>
 <div id=top><a class=btn id=back href="/">← Editor blok</a><b id=ttl>Memuat…</b><span id=st></span>
 <button id=bsave hidden>💾 Simpan ke dokumen</button><button id=bfin class=pri hidden>✅ Selesai &amp; lepas</button></div>
+<div id=ban hidden></div>
 <div id=wrap><div id=ed><div id=msg>Memuat editor Office…</div></div></div>
 <script>
 const coId=+location.pathname.split('/').pop(),H={'Content-Type':'application/json','X-CMS':'1'};
-const $=s=>document.querySelector(s);let docId=null,modified=false,editor=null,lastSave=0;
+const $=s=>document.querySelector(s);let docId=null,modified=false,editor=null,lastSave=0,alive=true;
+function ended(msg){if(!alive)return;alive=false;const b=$('#ban');b.textContent=msg;b.hidden=false;$('#bsave').disabled=true;$('#bfin').disabled=true;st('Check-out berakhir',1)}
 const st=(t,e)=>{const s=$('#st');s.textContent=t||'';s.className=e?'err':''};
 async function j(m,u,b){const r=await fetch('/api'+u,{method:m,headers:H,credentials:'same-origin',body:b?JSON.stringify(b):undefined});
  let d={};try{d=await r.json()}catch(e){}if(!r.ok){const e=new Error(d.error||r.status);e.status=r.status;e.body=d;throw e}return d}
 function fail(t){$('#ed').innerHTML='<div id=msg>'+t.replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))+'</div>';$('#ttl').textContent='Edit di Office'}
 function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('Document Server tidak terjangkau: '+src));document.head.append(s)})}
-async function save(auto){if(!modified&&auto)return;st('Menyimpan ke dokumen…');
+async function save(auto){if(!alive||(!modified&&auto))return;st('Menyimpan ke dokumen…');
  try{const r=await j('POST',`/checkouts/${coId}/save`);lastSave=Date.now();
   if(r.last_error)st(r.last_error,1);else{st(r.unchanged?'Tidak ada perubahan baru':(r.saved?'Tersimpan ke dokumen '+new Date().toLocaleTimeString():'Menunggu Document Server…'));if(r.saved||r.unchanged)modified=false}}
  catch(e){st(e.message,1)}}
@@ -40,7 +43,13 @@ async function save(auto){if(!modified&&auto)return;st('Menyimpan ke dokumen…'
    if(!confirm('Selesai: simpan terakhir ke dokumen lalu lepas kunci bagian ini?'))return;st('Menyelesaikan…');
    try{await j('POST',`/checkouts/${coId}/finish`,{});location.href='/?doc='+docId}
    catch(e){if(e.body&&e.body.can_force){if(confirm(e.message+'\n\nLepas tetap? Perubahan yang gagal digabung hanya tersisa di berkas cadangan.')){try{await j('POST',`/checkouts/${coId}/finish`,{force:true});location.href='/?doc='+docId}catch(e2){st(e2.message,1)}}}else st(e.message,1)}}}
-  setInterval(()=>j('POST',`/checkouts/${coId}/heartbeat`).catch(e=>{if(e.status===404||e.status===403)st('Check-out tidak lagi aktif',1)}),120000);
+  // tiap 15 dtk: cek check-out masih aktif (dilepas/diselesaikan/diambil alih/kedaluwarsa oleh orang lain?) + perpanjang masa berlakunya.
+  // Tanpa ini penyunting lain terus mengetik padahal hasilnya tak akan tersimpan (DS menonaktifkan toolbar, tetapi tanpa penjelasan dari kita).
+  setInterval(async()=>{if(!alive)return;
+   try{const r=await j('GET',`/docs/${docId}/checkouts`);
+    if(!r.checkouts.some(x=>x.id===coId)){ended('Bagian ini sudah dilepas atau diselesaikan. Perubahan baru TIDAK akan tersimpan ke dokumen — salin teks yang perlu diamankan, lalu kembali ke editor blok.');return}
+    j('POST',`/checkouts/${coId}/heartbeat`).catch(()=>{})}
+   catch(e){if(e.status===404||e.status===403)ended('Anda tidak lagi punya akses ke bagian ini.')}},15000);
   setInterval(()=>{if(modified&&Date.now()-lastSave>30000)save(true)},10000);   // simpan otomatis tiap 30 dtk bila ada perubahan: interval pendek = atribusi penyunting per gabungan lebih tepat
  }catch(e){fail(e.status===401?'Belum login — buka editor blok dulu lalu coba lagi.':e.message)}
 })();

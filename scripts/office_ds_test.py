@@ -133,6 +133,8 @@ ok(conf["editorConfig"]["callbackUrl"].startswith("http://app.internal:5000/api/
 r = cici.get(f"/api/checkouts/{CO}/office-config"); j2 = r.get_json()
 ok(r.status_code == 200 and not j2["is_owner"] and not j2["can_finish"], "PIC lain boleh membuka (co-editing), tanpa hak selesai")
 ok(s.get_checkout(CO)["seen_at"] is not None, "seen_at terisi")
+r = cici.post(f"/api/checkouts/{CO}/heartbeat", headers=HD); ok(r.status_code == 200, "heartbeat: PIC lain (co-editor, bukan pemilik) boleh -> halaman Office-nya tetap memperpanjang masa berlaku")
+r = lain.post(f"/api/checkouts/{CO}/heartbeat", headers=HD); ok(r.status_code == 403, "heartbeat: non-PIC tetap 403")
 os.environ["CMS_OFFICE_MAX"] = "1"
 co_b = s.checkout_section(D, I["hC"], "pic")
 r = pic.get(f"/api/checkouts/{co_b['id']}/office-config"); ok(r.status_code == 503 and r.get_json()["code"] == "office_quota", "kuota penuh -> 503 office_quota")

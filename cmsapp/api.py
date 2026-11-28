@@ -446,8 +446,8 @@ def end_checkout(co_id):
 @auth.require()
 def heartbeat_checkout(co_id):
     co = _co_or_404(co_id)
-    if co["created_by"] != g.user["username"]:
-        abort(403, description="bukan check-out Anda")
+    if not (_co_manage(co) or auth.can_edit(co["doc_id"], co["root_id"])):      # pemilik atau PIC bagian ini (co-editing)
+        abort(403, description="Anda tidak ditugaskan pada bagian ini")
     if co["status"] != "active":
         raise KeyError(f"check-out {co_id} tidak aktif")
     S().co_seen(co_id)                                      # = touch_checkout + tandai editor terbuka (kuota koneksi Office)
