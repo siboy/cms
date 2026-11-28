@@ -5,7 +5,7 @@
 > Perbarui file ini (status, tanggal, centang, temuan baru) sebelum menutup sesi, lalu commit.
 > Jangan menaruh sandi/token di sini. Bahasa pengguna: Indonesia; gaya jawab ringkas (lihat preferensi pengguna).
 
-Terakhir diperbarui: **2026-11-28** (mode hybrid Blok ⇄ OnlyOffice Fase 0-3 selesai & terpasang di tenant cms, DS bersama office.sdrive.team; lihat §8 TODO — menunggu uji browser); sebelumnya **2026-10-12** (mulai persiapan rilis APK ke Play Store publik — targetSdk 36 + AAB + rename package + privacy policy; lihat §4 paling atas).
+Terakhir diperbarui: **2026-11-28** (mode hybrid Blok ⇄ OnlyOffice Fase 0-3 selesai & terpasang di tenant cms, DS bersama office.sdrive.team; lihat §8 TODO — uji browser pertama BERHASIL di HP (edit di Office OK); lanjut uji co-editing/beban); sebelumnya **2026-10-12** (mulai persiapan rilis APK ke Play Store publik — targetSdk 36 + AAB + rename package + privacy policy; lihat §4 paling atas).
 
 ## 1. Tujuan
 Tim (target minimal **500–1000 koneksi**, realistisnya ~100–200 penulis aktif) + AI mengerjakan dokumen resmi
@@ -733,3 +733,6 @@ Batas yang diketahui: blok dipindah di Word = hapus+baru (id hilang); paragraf d
 - [ ] 6. Fase 4 (opsional): sunting bersamaan di bagian SAMA lewat blok + Office (merge 3 arah) — hanya bila terbukti dibutuhkan.
 - [ ] 7. Perilaku yang mungkin perlu dilunakkan setelah uji: paragraf ditulis ulang total (<~60% mirip) jadi blok baru (komentar blok lama tak ikut); blok dipindah urutan di Word = hapus+baru; format Word di luar tebal/miring/garis-bawah/sup/sub/tautan/tabel/gambar/daftar hilang (SUDAH disetujui).
 - [x] Fase 0-3 kode+uji, deploy cms, DS bersama + key per tenant, rute office.sdrive.team (selesai 2026-11-28).
+- [ ] 8. **Pelacakan perubahan yang lebih kaya** (usulan 2026-11-28, belum dikerjakan): (a) tampilan beda per blok SEBELUM/SESUDAH berdampingan utk satu gabungan Office (data sudah ada: jurnal `office_merge` menyimpan `upd[{id,old,new}]`, `ins`, `del`; riwayat blok punya versi lama) — mis. panel "Lihat perubahan" di dialog/riwayat; (b) **atribusi per penyunting**: saat ini semua perubahan dari co-editing OnlyOffice dicatat atas nama PEMILIK check-out; callback DS memuat daftar `users` (+ `actions`) yang belum dipakai -> catat pelaku sebenarnya (riwayat blok + log aktivitas + jurnal); (c) track-changes Word per kata sengaja TIDAK ada (review dimatikan; model per blok).
+- [x] Log aktivitas admin memuat check-out/lepas/ambil alih/gabung Office (`doc.checkout`, `doc.office_merge`; etype `checkout` masuk `LOG_ACTIONS`; komit 3475204, DEPLOY ke cms 2026-11-28; uji `office_checkout_api_test` 43). Sebelumnya log diabaikan diam-diam.
+- [x] UI HP: tombol Edit di Office tak muncul (race `loadOutline`/`loadChapter` vs status Office) -> `ofcReady()` + pintasan `.oq` selalu terlihat (komit 7e788e3, DEPLOY ke cms; user konfirmasi muncul & hasil edit sesuai harapan).
