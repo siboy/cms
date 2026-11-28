@@ -24,6 +24,32 @@ bash scripts/office-ds.sh status
 ```
 Tenant baru: `add-tenant.sh` menulis `TENANT_APP_IP` dan menampilkan petunjuk `attach`. Setelah `attach`, aktifkan modul `office_edit` (cmspanel).
 
+## ALUR: menghubungkan tenant ke DS & mengaktifkan modul (dikerjakan utk cms, chp, utama pada 2026-11-28)
+Prasyarat sekali jalan (SUDAH ada): image `cms-collab:dev` berisi kode Office; DS bersama `office-shared` (`office-ds.sh up`); rute hub `office.sdrive.team` (`scripts/hub-sync.sh`; blok di `docker/hub/nginx.conf`); kartu/endpoint Office di cmspanel (`systemctl restart cms-panel` setelah `git pull`).
+
+**A. Hubungkan tenant `<slug>` ke DS** (di ultra-WSL; tenant = folder `/root/cms-tenants/<slug>`)
+1. `cd /root/cms && git pull --ff-only` (kode terbaru dari GitHub; HP sudah commit+push).
+2. Pastikan image terbaru sudah dibangun (alur deploy biasa: salin utils scripts cmsapp + `docker/Dockerfile.collab` ke `/root/cms-build-<TS>`, `docker build --network host -f Dockerfile.collab -t cms-collab:dev .`, tag cadangan `prev-<TS>`). `attach` membuat ulang app+worker dengan image yang BERLAKU saat itu.
+3. `bash scripts/office-ds.sh attach <slug> 4` (4 = batas editor bersamaan tenant ini; kuota CE ±20 dibagi semua tenant). Yang terjadi, berurutan:
+   - `compose.yml` tenant ditambal bila belum meneruskan variabel Office (`CMS_OFFICE_URL/INTERNAL/APP_URL/JWT_SECRET/MAX/KEY_PREFIX=${TENANT}`) — cadangan `compose.yml.bak-env`;
+   - IP app dibuat TETAP: `.env` += `TENANT_APP_IP=<subnet>.200`, compose app `ipv4_address: ${TENANT_APP_IP}` — cadangan `compose.yml.bak-ip` (wajib: DS meng-cache DNS 5 mnt);
+   - `docker network connect --alias onlyoffice cms-<slug>_net office-shared`;
+   - `.env` tenant (cadangan `.env.bak-office-<waktu>`) diisi: `CMS_OFFICE_URL=https://office.sdrive.team`, `CMS_OFFICE_INTERNAL=http://onlyoffice`, `CMS_OFFICE_JWT_SECRET` (dari `_shared/office.env`, tak dicetak), `CMS_OFFICE_APP_URL=http://cms-<slug>-app:8879`, `CMS_OFFICE_MAX=4`;
+   - `docker compose up -d --force-recreate --no-deps app worker` (±6-25 dtk; tenant tak melayani sebentar).
+4. Verifikasi (semua harus hijau): `docker ps` app `healthy`; `curl 127.0.0.1:<port>/health` dan `https://<slug>.sdrive.team/health` = 200; `docker inspect cms-<slug>-app` IP = `<subnet>.200`; `docker exec cms-<slug>-app python -c "from utils import office_ds as o; print(o.ready(), o.healthy())"` -> `True True`; uji DS dari dalam app: `docker exec cms-<slug>-app sh -c 'DS_IP=onlyoffice DS_SECRET=$CMS_OFFICE_JWT_SECRET python scripts/office_ds_live_test.py'` -> `5 lulus, 0 gagal`; regresi editor blok: `docker exec -i -e CMS_LIVE_TEST=1 cms-<slug>-app python - < scripts/blockfix_live_test.py` -> `31 lolos`.
+
+**B. Aktifkan modul `office_edit` di tenant** (fitur berlangganan: operator saja; tanpa ini tombol "Edit di Office" tak muncul walau DS tersambung)
+- Lewat UI: cmspanel (`http://127.0.0.1:8895`, sandi di `/root/.cms_panel_pass`) > Fitur & modul > centang `office_edit` di kolom tenant > isi **referensi pembayaran** > Simpan (app+worker dibuat ulang). Panel mewajibkan referensi >= 3 karakter utk modul BARU (nomor invoice/bukti bayar; utk aktivasi internal tulis jujur, mis. "internal: diaktifkan operator atas permintaan (pilot Office online) <tanggal>" — jangan mengarang nomor invoice). Jejak masuk `panel.json` (`modules_log`).
+- Lewat API (yang dipakai utk chp & utama): login `POST /login` form `p=<sandi>` (header `X-PANEL: 1`, simpan cookie), ambil modul saat ini `GET /api/tenants`, lalu `POST /api/tenants/<slug>/modules` JSON `{"modules": [<modul sekarang> + "office_edit"], "payment_ref": "<referensi>"}`. NB: daftar MENGGANTIKAN seluruh set modul -> selalu sertakan modul yang sudah aktif.
+- Manual (dipakai utk cms awal): ubah `CMS_MODULES=` di `.env` (cadangan dulu) + `docker compose up -d` — tanpa jejak panel.
+- Verifikasi: `curl -b <cookie> 127.0.0.1:8895/api/office` -> tenant `module: true, attached: true`; `office_checkout_live_test` (26 lolos); lalu **uji ujung ke ujung dgn browser nyata**: `bash scripts/office_browser_run.sh <slug> office_coedit_browser.py` (tunggu ±1 mnt, `grep lolos /root/coedit/run.log` -> `24 lolos, 0 gagal`), lalu `bash scripts/office_browser_run.sh <slug> clean` (hapus data uji zz_uji_*).
+
+**C. Tenant BARU:** `scripts/add-tenant.sh <slug>` (menulis `TENANT_APP_IP`; compose dari `docker/tenant.yml` sudah memuat variabel Office) -> langkah A (attach) -> langkah B (modul).
+
+**D. Rollback satu tenant:** modul: ulangi API/UI tanpa `office_edit`; DS: `bash scripts/office-ds.sh detach <slug>` (hapus env Office + lepas jaringan + recreate); image: `docker tag cms-collab:prev-<TS> cms-collab:dev` + `docker compose up -d` di folder tenant. Berkas cadangan `.env.bak-office-*`, `compose.yml.bak-*` ada di folder tenant.
+
+**Catatan hasil 2026-11-28:** cms (modul ON sejak awal, manual), chp & utama (attach 6 dtk; modul via API panel dgn referensi internal). Di ketiganya: live MySQL 26/26, DS dari app 5/5, blockfix_live 31/31, co-editing browser 24/24; DS melayani 3 tenant dgn ±590 MB RAM (batas 3 GB).
+
 ## Rotasi rahasia JWT (kapan: rahasia terlanjur tercetak/terbagi, pergantian operator, berkala)
 Satu rahasia dipakai DS dan semua tenant tersambung, jadi diganti **serentak** oleh satu perintah di host Docker (ultra-WSL):
 ```
