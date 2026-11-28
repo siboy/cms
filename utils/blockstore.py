@@ -529,11 +529,13 @@ class BlockStore:
                 raise LockedError(f"blok {block_id} sedang diedit {r['locked_by']} sampai {r['locked_until']}")
         return until
 
-    def unlock_block(self, block_id: int, user: str):
+    def unlock_block(self, block_id: int, user: str) -> bool:
+        """Lepas lock milik `user`. True bila memang ada lock miliknya yang dilepas (False = bukan pemegang / sudah lepas)."""
         if self.locks is not None:
-            return self.locks.release(block_id, user)
+            return bool(self.locks.release(block_id, user))
         with self._tx() as c:
-            self._x(c, "UPDATE cms_blocks SET locked_by=NULL, locked_until=NULL WHERE id=? AND locked_by=?", (block_id, user))
+            cur = self._x(c, "UPDATE cms_blocks SET locked_by=NULL, locked_until=NULL WHERE id=? AND locked_by=?", (block_id, user))
+            return cur.rowcount > 0
 
     def _snapshot(self, c, r: dict, user: str, note: str = ""):
         self._x(c, "INSERT INTO cms_block_history(block_id,version,text,data,changed_by,changed_at,note) VALUES (?,?,?,?,?,?,?)",

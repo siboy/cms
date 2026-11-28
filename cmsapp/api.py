@@ -585,6 +585,8 @@ def patch_block(bid):
     if ("level" in d or "kind" in d) and not auth.has_perm(g.user, "chapter_create") and (
             b["level"] == 1 or int(d.get("level") or (2 if d.get("kind") == "heading" else 0)) == 1):
         abort(403, description="tidak punya izin mengubah level bab")
+    if (d.get("text") is not None or d.get("data") is not None) and d.get("version") is None:
+        raise ValueError("'version' wajib saat mengubah teks/isi (cegah menimpa perubahan orang lain tanpa sadar)")
     check_protected_data(d.get("data"), b.get("data"))
     if d.get("kind") not in (None, "heading") and b["kind"] == "heading" and (b.get("data") or {}).get("generated") \
             and not auth.has_perm(g.user, "outline_manage"):                  # ganti jenis mereset data -> akan menghapus penanda daftar otomatis
@@ -655,6 +657,7 @@ def delete_outline(bid):
     b = S().get_block(bid)
     if b["kind"] != "heading":
         raise ValueError("bukan blok heading")
+    need(request.args.get("version", type=int), "version")
     ids = S().subtree_ids(bid)
     label = jn.describe(S(), bid, "Menghapus", kind="heading", text=b.get("text", "")) + (f" beserta {len(ids) - 1} blok isinya" if len(ids) > 1 else "")
     S().delete_blocks(ids, g.user["username"], request.args.get("version", type=int))
@@ -757,7 +760,7 @@ def add_table(doc_id):
     if not auth.can_edit(doc_id, after):
         abort(403, description="tidak ditugaskan pada bab ini")
     rows = d.get("rows")
-    if not isinstance(rows, list) or len(rows) > 500 or any(len(r) > 30 for r in rows):
+    if not isinstance(rows, list) or len(rows) > 500 or any(not isinstance(r, list) or len(r) > 30 for r in rows):
         raise ValueError("rows: matriks <=500 baris x <=30 kolom")
     ids = S().add_table(doc_id, after, [[str(c) for c in r] for r in rows], bool(d.get("header", True)), None,
                         d.get("caption"), g.user["username"])
@@ -919,6 +922,7 @@ def inline_asset(doc_id):
 @auth.require("block_edit_all", "block_edit_assigned")
 def delete(bid):
     b = guard(bid)
+    need(request.args.get("version", type=int), "version")           # tanpa versi: hapus bisa menimpa suntingan terbaru orang lain
     if b["kind"] == "heading":                          # judul = struktur outline: sama dgn DELETE /outline (butuh outline_manage), dan isinya ikut terhapus
         if not auth.has_perm(g.user, "outline_manage"):
             abort(403, description="menghapus judul/bagian hanya untuk pengelola outline")
@@ -1142,12 +1146,71 @@ def lock(bid):
 @auth.require("block_edit_all", "block_edit_assigned")
 def unlock(bid):
     b = S().get_block(bid)
-    S().unlock_block(bid, g.user["username"])
-    emit(b["doc_id"], "unlock", id=bid)
+    if S().unlock_block(bid, g.user["username"]):                   # siarkan hanya bila lock memang dilepas (bukan pemegang -> tak ada event palsu)
+        emit(b["doc_id"], "unlock", id=bid)
     return jsonify(ok=True)
 
 
 # ---------------------------------------------------------------- real-time
+class _SseFilter:
+    """Penyaring event SSE utk pengguna `doc_view_assigned_only` (hanya boleh tahu bagian yang ditugaskan): event tentang blok di
+    luar tugasnya dibuang (id blok & nama pelaku tak bocor). Cache terlihat/tidak 5 dtk; dikosongkan tiap ada event penugasan (pic)."""
+    TTL = 5
+
+    def __init__(self, doc_id: int, uid: int):
+        self.doc_id, self.uid = doc_id, uid
+        self.t = 0.0
+        self.heads: set | None = None
+        self.memo: dict[int, bool] = {}
+
+    def _visible(self, bid: int) -> bool:
+        if time.time() - self.t > self.TTL:
+            self.t, self.heads, self.memo = time.time(), None, {}
+        if bid in self.memo:
+            return self.memo[bid]
+        try:
+            b = S().get_block(bid)
+            if b["doc_id"] != self.doc_id:
+                v = False
+            elif b["kind"] == "heading":
+                if self.heads is None:
+                    self.heads = S().visible_headings_for_user(self.doc_id, self.uid)
+                v = bid in self.heads
+            else:
+                pics, _ = S().effective_pic(self.doc_id, bid)
+                v = any(p["user_id"] == self.uid for p in pics)
+        except KeyError:
+            v = False
+        self.memo[bid] = v
+        return v
+
+    def allow(self, etype: str, p: dict) -> bool:
+        if etype == "pic":
+            self.t = 0.0                                              # penugasan berubah -> hitung ulang
+            if p.get("user_id") == self.uid:
+                return True
+        if etype == "resync":
+            return True
+        ids = [i for i in ([p.get("id")] + list(p.get("ids") or [])) if i]
+        if not ids:
+            return True
+        return any(self._visible(int(i)) for i in ids)
+
+    def ok_frame(self, fr: str) -> bool:                              # frame SSE: "id: N\nevent: T\ndata: {json}\n\n"
+        try:
+            lines = fr.split("\n")
+            return self.allow(lines[1][7:], json.loads(lines[2][6:]))
+        except Exception:                                             # noqa: BLE001
+            return False                                              # tak terbaca -> jangan diteruskan ke pengguna terbatas
+
+    def ok_msg(self, m: str) -> bool:                                 # pesan replay: "<id>\t<type>\t<json>"
+        try:
+            _, t, j = m.split("\t", 2)
+            return self.allow(t, json.loads(j))
+        except Exception:                                             # noqa: BLE001
+            return False
+
+
 @bp.get("/docs/<int:doc_id>/events")
 @auth.require()
 def events(doc_id):
@@ -1155,6 +1218,7 @@ def events(doc_id):
     hub, r, me = current_app.extensions["cms_hub"], R(), g.user["username"]
     last = request.headers.get("Last-Event-ID", type=int)
     chapter = request.args.get("chapter", type=int)          # hanya event bab ini (+ global); kosong = semua
+    sf = _SseFilter(doc_id, g.user["id"]) if view_restricted() else None
 
     def gen():
         q = hub.subscribe(doc_id, chapter)
@@ -1166,7 +1230,8 @@ def events(doc_id):
                     yield "event: resync\ndata: {}\n\n"
                 for m in evs:
                     if chapter is None or realtime.wants(chapter, json.loads(m.split("\t", 2)[2])):
-                        yield realtime.frame(m)
+                        if sf is None or sf.ok_msg(m):
+                            yield realtime.frame(m)
             realtime.presence_touch(r, doc_id, me)
             tick = time.time()
             while True:
@@ -1177,7 +1242,9 @@ def events(doc_id):
                             parts.append(q.get_nowait())
                     except Exception:                  # queue.Empty
                         pass
-                    yield "".join(parts)
+                    if sf is not None:
+                        parts = [x for x in parts if sf.ok_frame(x)]
+                    yield "".join(parts) if parts else ": ping\n\n"
                 except Exception:                      # queue.Empty -> ping
                     yield ": ping\n\n"
                 if q.dropped:

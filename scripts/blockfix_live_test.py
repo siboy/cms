@@ -8,7 +8,7 @@ Padanan tanpa DB: scripts/blockfix_test.py (SQLite)."""
 import os, sys
 if os.environ.get("CMS_LIVE_TEST") != "1":
     sys.exit("menulis data uji ke DB tenant (lalu menghapusnya): set CMS_LIVE_TEST=1 untuk melanjutkan")
-import secrets, json, requests
+import secrets, json, threading, time, requests
 sys.path.insert(0, "/app")
 from cmsapp import auth, create_app
 BASE = "http://127.0.0.1:8879/api"
@@ -19,15 +19,16 @@ def ok(c, name, extra=""):
     print(("  ok    " if c else "  GAGAL ") + name + (f"  [{extra}]" if (extra and not c) else ""))
 
 app = create_app()
-pw = {"zz_uji_mgr": secrets.token_urlsafe(12), "zz_uji_pic": secrets.token_urlsafe(12)}
+pw = {u: secrets.token_urlsafe(12) for u in ("zz_uji_mgr", "zz_uji_pic", "zz_uji_ext")}
 doc = None
 with app.app_context():
     s = auth.store()
     try:
         auth.create_user("zz_uji_mgr", pw["zz_uji_mgr"], "ZZ uji mgr", "admin")
         auth.create_user("zz_uji_pic", pw["zz_uji_pic"], "ZZ uji pic", "editor")
+        auth.create_user("zz_uji_ext", pw["zz_uji_ext"], "ZZ uji ext", "eksternal")      # doc_view_assigned_only: hanya boleh tahu bagiannya
         with s._tx() as c:
-            uid = {r["username"]: r["id"] for r in s._all(c, "SELECT id, username FROM cms_users WHERE username IN ('zz_uji_mgr','zz_uji_pic')")}
+            uid = {r["username"]: r["id"] for r in s._all(c, "SELECT id, username FROM cms_users WHERE username IN ('zz_uji_mgr','zz_uji_pic','zz_uji_ext')")}
         doc = s.create_document_from_outline("ZZ uji audit editor blok", [{"l": 1, "t": "BAB A"}, {"l": 1, "t": "BAB B"}, {"l": 2, "t": "B.1"}], user="zz_uji_mgr")
         bl = {b["text"]: b["id"] for b in s.list_blocks(doc)}
         I = {"hA": bl["BAB A"], "hB": bl["BAB B"], "hB1": bl["B.1"]}
@@ -36,6 +37,7 @@ with app.app_context():
         I["b11"] = s.insert_block(doc, I["hB1"], "paragraph", "isi B11", user="zz_uji_mgr")
         I["b2"] = s.insert_block(doc, I["b11"], "paragraph", "isi B2", user="zz_uji_mgr")
         auth.assign(doc, uid["zz_uji_pic"], f"heading:{I['hB']}")      # PIC hanya BAB B (+ anak-anaknya)
+        auth.assign(doc, uid["zz_uji_ext"], f"heading:{I['hB']}")
         print("setup ok: doc", doc)
 
         def login(u):
@@ -45,13 +47,14 @@ with app.app_context():
             ck = "; ".join(f"{c.name}={c.value}" for c in se.cookies)     # cookie sesi bertanda Secure -> tak dikirim lewat http lokal; kirim manual
             se.headers["Cookie"] = ck
             return se
-        mgr, pic = login("zz_uji_mgr"), login("zz_uji_pic")
+        mgr, pic, ext = login("zz_uji_mgr"), login("zz_uji_pic"), login("zz_uji_ext")
         anon = requests.Session()
         def order(se=None):
             r = (se or mgr).get(f"{BASE}/docs/{doc}/blocks")
             if r.status_code != 200 or "blocks" not in r.json():
                 raise RuntimeError(f"GET blocks -> {r.status_code} {r.text[:200]}")
             return [b["text"] for b in r.json()["blocks"]]
+        ver = lambda bid: next(b["version"] for b in mgr.get(f"{BASE}/docs/{doc}/blocks").json()["blocks"] if b["id"] == bid)
         FULL = ["BAB A", "isi A1", "BAB B", "isi B1", "B.1", "isi B11", "isi B2"]
         ok(order() == FULL, "dokumen uji terbentuk", order())
 
@@ -71,10 +74,10 @@ with app.app_context():
         r = mgr.post(f"{BASE}/blocks/{I['hB']}/outline-move", json={"after_id": I["a1"]}); ok(r.status_code == 200 and order() == FULL, "dikembalikan ke posisi semula", order())
 
         print("2+3. hapus heading")
-        r = pic.delete(f"{BASE}/blocks/{I['hB']}"); ok(r.status_code == 403 and order() == FULL, "PIC hapus judul -> 403, tak ada yang terhapus", r.status_code)
-        r = pic.delete(f"{BASE}/blocks/{I['b2']}"); ok(r.status_code == 200 and "isi B2" not in order(), "PIC hapus paragraf biasa -> boleh")
+        r = pic.delete(f"{BASE}/blocks/{I['hB']}?version={ver(I['hB'])}"); ok(r.status_code == 403 and order() == FULL, "PIC hapus judul -> 403, tak ada yang terhapus", r.status_code)
+        r = pic.delete(f"{BASE}/blocks/{I['b2']}?version={ver(I['b2'])}"); ok(r.status_code == 200 and "isi B2" not in order(), "PIC hapus paragraf biasa -> boleh")
         r = pic.post(f"{BASE}/blocks/{I['b2']}/restore"); ok(r.status_code == 200 and order() == FULL, "dipulihkan")
-        r = mgr.delete(f"{BASE}/blocks/{I['hB']}"); j = r.json() if r.ok else {}
+        r = mgr.delete(f"{BASE}/blocks/{I['hB']}?version={ver(I['hB'])}"); j = r.json() if r.ok else {}
         ok(r.status_code == 200 and j.get("deleted") == 5 and order() == ["BAB A", "isi A1"], "pengelola hapus BAB B -> judul+isi (5 blok), tak ada yatim", f"{r.status_code} {order()}")
         r = mgr.post(f"{BASE}/docs/{doc}/journal/undo", json={}); ok(r.status_code == 200 and order() == FULL, "Urungkan di jurnal memulihkan judul+isi", f"{r.status_code} {order()}")
 
@@ -91,6 +94,27 @@ with app.app_context():
         r = pic.post(f"{BASE}/blocks/{I['b2']}/revert", json={"version": vh})
         d2 = next(b for b in mgr.get(f"{BASE}/docs/{doc}/blocks").json()["blocks"] if b["id"] == I["b2"])["data"]
         ok(r.status_code == 200 and not d2.get("hidden"), "PIC revert ke versi ber-hidden: hidden tidak ikut", d2)
+
+        print("6. bug kecil")
+        r = pic.patch(f"{BASE}/blocks/{I['b1']}", json={"text": "tanpa versi"}); ok(r.status_code == 400, "PATCH teks tanpa version -> 400", r.status_code)
+        r = pic.delete(f"{BASE}/blocks/{I['b1']}"); ok(r.status_code == 400 and "isi B1 (diedit PIC)" in order(), "DELETE tanpa version -> 400, blok utuh", r.status_code)
+        r = pic.post(f"{BASE}/docs/{doc}/tables", json={"after_id": I["b1"], "rows": [1, 2]}); ok(r.status_code == 400, "add_table rows bukan matriks -> 400 (bukan 500)", r.status_code)
+        # SSE: pengguna eksternal (hanya BAB B) tak boleh menerima event blok di BAB A
+        got = []
+        def listen():
+            try:
+                with requests.get(f"{BASE}/docs/{doc}/events", headers={"Cookie": ext.headers["Cookie"]}, stream=True, timeout=(5, 8)) as rr:
+                    for line in rr.iter_lines(decode_unicode=True):
+                        if line and line.startswith("data:"): got.append(line[5:])
+            except Exception:
+                pass
+        th = threading.Thread(target=listen, daemon=True); th.start(); time.sleep(1.5)
+        mgr.patch(f"{BASE}/blocks/{I['a1']}", json={"text": "A1 diubah mgr", "version": ver(I["a1"])})
+        mgr.patch(f"{BASE}/blocks/{I['b1']}", json={"text": "B1 diubah mgr", "version": ver(I["b1"])})
+        time.sleep(2.5)
+        ids_seen = {json.loads(x).get("id") for x in got if x.strip().startswith("{")}
+        ok(I["b1"] in ids_seen, "SSE eksternal: event blok BAB B (tugasnya) diterima", ids_seen)
+        ok(I["a1"] not in ids_seen, "SSE eksternal: event blok BAB A (di luar tugas) TIDAK diterima", ids_seen)
 
         print("5. share link")
         mgr.post(f"{BASE}/docs/{doc}/blocks", json={"after_id": I["hB"], "kind": "note", "text": "Petunjuk: INTERNAL", "data": {"source": "template_guide"}})

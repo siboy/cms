@@ -98,14 +98,20 @@ def cli(uid):
     return c
 H = {"X-CMS": "1"}
 mgr, pic = cli(1), cli(2)
+def delv(c, bid, path="blocks"):
+    return c.delete(f"/api/{path}/{bid}?version={s.get_block(bid)['version']}", headers=H)
+EVENTS = []
+api.emit_orig = api.emit
+realtime.publish = lambda r, doc, etype, payload: EVENTS.append((etype, payload.get("id"))) or 1
+api.realtime.publish = realtime.publish
 
 print("3. hapus heading butuh outline_manage")
-r = pic.delete(f"/api/blocks/{I['hB']}", headers=H)
+r = delv(pic, I["hB"])
 ok(r.status_code == 403 and len(s.list_blocks(DOC)) == 7, f"PIC hapus heading -> 403 ({r.status_code}), tak ada yang terhapus")
-r = pic.delete(f"/api/blocks/{I['b2']}", headers=H)
+r = delv(pic, I["b2"])
 ok(r.status_code == 200, "PIC tetap boleh hapus paragraf biasa")
 r = mgr.post(f"/api/blocks/{I['b2']}/restore", headers=H); ok(r.status_code == 200 and "isi B2" in order(), "restore paragraf")
-r = mgr.delete(f"/api/blocks/{I['hB']}", headers=H)
+r = delv(mgr, I["hB"])
 ok(r.status_code == 200 and r.get_json().get("deleted") == 5 and order() == ["BAB A", "isi A1"], "pengelola outline hapus heading -> judul+isi (5 blok)")
 s.restore_blocks(ids, "u")
 
@@ -135,6 +141,48 @@ ok(r.status_code == 200 and not s.get_block(I["b2"])["data"].get("hidden"), "PIC
 r = mgr.post(f"/api/blocks/{I['b2']}/revert", json={"version": v_hidden}, headers=H)
 ok(r.status_code == 200 and s.get_block(I["b2"])["data"].get("hidden"), "pengelola outline: revert membawa hidden (perilaku lama)")
 patch(mgr, I["b2"], data={})
+
+print("6a. versi wajib utk ubah teks/isi & hapus")
+r = pic.patch(f"/api/blocks/{I['b1']}", json={"text": "tanpa versi"}, headers=H); ok(r.status_code == 400, f"PATCH teks tanpa version -> 400 ({r.status_code})")
+r = pic.patch(f"/api/blocks/{I['b1']}", json={"data": {"layout": "z"}}, headers=H); ok(r.status_code == 400, f"PATCH data tanpa version -> 400 ({r.status_code})")
+r = pic.delete(f"/api/blocks/{I['b1']}", headers=H); ok(r.status_code == 400 and "isi B1 (diedit PIC)" not in [] and I["b1"] in [b["id"] for b in s.list_blocks(DOC)], f"DELETE tanpa version -> 400, blok utuh ({r.status_code})")
+r = mgr.delete(f"/api/outline/{I['hB1']}", headers=H); ok(r.status_code == 400 and len(s.list_blocks(DOC)) >= 7, f"DELETE /outline tanpa version -> 400 ({r.status_code})")
+r = pic.patch(f"/api/blocks/{I['b1']}", json={"status": "review"}, headers=H); ok(r.status_code == 200, "ubah status tanpa version tetap boleh (atribut)")
+r = pic.patch(f"/api/blocks/{I['b1']}", json={"text": "salah versi", "version": 1}, headers=H); ok(r.status_code == 409, f"versi usang -> 409 ({r.status_code})")
+
+print("6b. add_table dgn rows bukan matriks -> 400, bukan 500")
+for bad in ([1, 2], ["ab", "cd"], [["a"], 3], "x"):
+    r = pic.post(f"/api/docs/{DOC}/tables", json={"after_id": I["b1"], "rows": bad}, headers=H)
+    ok(r.status_code == 400, f"rows={bad!r} -> {r.status_code}")
+r = pic.post(f"/api/docs/{DOC}/tables", json={"after_id": I["b1"], "rows": [["a", "b"], ["c", "d"]]}, headers=H); ok(r.status_code == 201, "rows valid -> 201")
+
+print("6c. unlock hanya menyiarkan bila benar-benar melepas")
+ok(s.unlock_block(I["b1"], "pic") is False, "unlock saat tak ada lock -> False")
+s.lock_block(I["b1"], "pic"); ok(s.unlock_block(I["b1"], "mgr") is False, "unlock oleh non-pemegang -> False (lock tetap)")
+ok(s.unlock_block(I["b1"], "pic") is True, "unlock oleh pemegang -> True")
+EVENTS.clear()
+r = mgr.delete(f"/api/blocks/{I['b1']}/lock", headers=H); ok(r.status_code == 200 and ("unlock", I["b1"]) not in EVENTS, "DELETE /lock non-pemegang: 200 tapi tanpa event unlock")
+s.lock_block(I["b1"], "pic"); EVENTS.clear()
+r = pic.delete(f"/api/blocks/{I['b1']}/lock", headers=H); ok(r.status_code == 200 and ("unlock", I["b1"]) in EVENTS, "DELETE /lock pemegang: event unlock disiarkan")
+
+print("6d. SSE disaring utk pengguna doc_view_assigned_only")
+mine, other = I["b11"], I["a1"]
+vis = {mine: True}
+s.effective_pic = lambda doc_id, bid: ([{"user_id": 2, "username": "pic", "scope": "x"}], "x") if bid in (I["b1"], I["b11"], I["hB"], I["hB1"]) else ([], None)
+s.visible_headings_for_user = lambda doc_id, uid: {I["hB"], I["hB1"]}
+sf = api._SseFilter(DOC, 2)
+ok(sf.allow("block", {"id": I["b11"], "by": "x"}), "event blok miliknya -> lolos")
+ok(not sf.allow("block", {"id": I["a1"], "by": "mgr"}), "event blok di luar tugas -> dibuang (id & pelaku tak bocor)")
+ok(not sf.allow("lock", {"id": I["a1"]}) and not sf.allow("comment", {"id": I["a1"], "cid": 1}), "lock/komentar di luar tugas -> dibuang")
+ok(sf.allow("insert", {"ids": [I["a1"], I["b1"]]}), "insert campuran (ada yang miliknya) -> lolos")
+ok(not sf.allow("delete", {"id": 99999}), "id tak dikenal -> dibuang")
+ok(sf.allow("resync", {}) and sf.allow("move", {}), "event tanpa id (resync) -> lolos")
+ok(sf.allow("pic", {"id": I["hA"], "user_id": 2}), "event penugasan utk dirinya -> lolos (agar outline dimuat ulang)")
+ok(not sf.allow("pic", {"id": I["hA"], "user_id": 1}), "penugasan orang lain di luar tugas -> dibuang")
+fr = realtime.frame("7\tblock\t" + '{"id":%d,"by":"mgr"}' % I["a1"]); ok(not sf.ok_frame(fr), "frame SSE (bentuk kirim) disaring sama")
+fr = realtime.frame("8\tblock\t" + '{"id":%d,"by":"mgr"}' % I["b1"]); ok(sf.ok_frame(fr), "frame SSE blok miliknya lolos")
+ok(not sf.ok_frame("sampah"), "frame rusak -> tidak diteruskan")
+ok(sf.ok_msg("9\tblock\t" + '{"id":%d}' % I["b1"]) and not sf.ok_msg("9\tblock\t" + '{"id":%d}' % I["a1"]), "pesan replay disaring sama")
 
 print("5. share link menyaring hidden & petunjuk")
 tok = s.create_share_link(DOC, "u")["token"]

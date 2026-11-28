@@ -162,6 +162,8 @@ def main():
 
     # ---- 4. hapus / sisip + urungkan
     r = c.delete(f"/api/blocks/{ids['p3']}", headers=H())
+    check(r.status_code == 400, f"hapus tanpa ?version ditolak 400 ({r.status_code})")
+    r = c.delete(f"/api/blocks/{ids['p3']}?version={st.get_block(ids['p3'])['version']}", headers=H())
     jd = r.get_json()["journal"]
     check(jd["kind"] == "delete" and "Menghapus paragraf" in jd["label"] and "Tanah penutup" in jd["label"] and "Pengupasan" in jd["label"], f"label hapus: {jd['label']}")
     check("p3" not in nm(), "p3 terhapus")

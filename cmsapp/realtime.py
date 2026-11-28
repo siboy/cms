@@ -61,8 +61,8 @@ class RedisLocks:
             self.r.expire(key, ttl)
         return _until(ttl)
 
-    def release(self, block_id: int, user: str):
-        self._release(keys=[self.P + str(block_id)], args=[user])
+    def release(self, block_id: int, user: str) -> bool:
+        return bool(self._release(keys=[self.P + str(block_id)], args=[user]))
 
 
 # ---------------------------------------------------------------- event
