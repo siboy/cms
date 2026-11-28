@@ -1,0 +1,47 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Edit di Office</title>
+<style>
+html,body{height:100%;margin:0;font:14px system-ui,sans-serif;background:#f4f5f7;color:#1f2328}
+#top{display:flex;gap:8px;align-items:center;padding:6px 10px;background:#fff;border-bottom:1px solid #d0d7de;flex-wrap:wrap}
+#top b{flex:1 1 200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button,a.btn{font:inherit;padding:5px 10px;border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa;cursor:pointer;text-decoration:none;color:inherit}
+button.pri{background:#1a7f37;border-color:#1a7f37;color:#fff;font-weight:600}
+#st{font-size:12px;color:#57606a}#st.err{color:#d1242f;font-weight:600}
+#wrap{height:calc(100% - 46px)}#ed{height:100%}
+#msg{padding:30px;text-align:center;color:#57606a}
+</style></head><body>
+<div id=top><a class=btn id=back href="/">← Editor blok</a><b id=ttl>Memuat…</b><span id=st></span>
+<button id=bsave hidden>💾 Simpan ke dokumen</button><button id=bfin class=pri hidden>✅ Selesai &amp; lepas</button></div>
+<div id=wrap><div id=ed><div id=msg>Memuat editor Office…</div></div></div>
+<script>
+const coId=+location.pathname.split('/').pop(),H={'Content-Type':'application/json','X-CMS':'1'};
+const $=s=>document.querySelector(s);let docId=null,modified=false,editor=null,lastSave=0;
+const st=(t,e)=>{const s=$('#st');s.textContent=t||'';s.className=e?'err':''};
+async function j(m,u,b){const r=await fetch('/api'+u,{method:m,headers:H,credentials:'same-origin',body:b?JSON.stringify(b):undefined});
+ let d={};try{d=await r.json()}catch(e){}if(!r.ok){const e=new Error(d.error||r.status);e.status=r.status;e.body=d;throw e}return d}
+function fail(t){$('#ed').innerHTML='<div id=msg>'+t.replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))+'</div>';$('#ttl').textContent='Edit di Office'}
+function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('Document Server tidak terjangkau: '+src));document.head.append(s)})}
+async function save(auto){if(!modified&&auto)return;st('Menyimpan ke dokumen…');
+ try{const r=await j('POST',`/checkouts/${coId}/save`);lastSave=Date.now();
+  if(r.last_error)st(r.last_error,1);else{st(r.unchanged?'Tidak ada perubahan baru':(r.saved?'Tersimpan ke dokumen '+new Date().toLocaleTimeString():'Menunggu Document Server…'));if(r.saved||r.unchanged)modified=false}}
+ catch(e){st(e.message,1)}}
+(async()=>{
+ try{
+  const c=await j('GET',`/checkouts/${coId}/office-config`);docId=c.doc_id;$('#ttl').textContent='📂 '+(c.title||'Bagian')+' — '+c.owner;
+  $('#back').href='/?doc='+docId;
+  if(c.last_error)st(c.last_error,1);
+  await loadScript(c.docServer+'/web-apps/apps/api/documents/api.js');
+  $('#ed').innerHTML='';
+  const cfg=c.config;cfg.events={onDocumentStateChange:e=>{modified=!!e.data},onError:e=>st('Office: '+(e&&e.data&&e.data.errorDescription||'galat'),1),
+   onAppReady:()=>st('Siap')};
+  editor=new DocsAPI.DocEditor('ed',cfg);
+  $('#bsave').hidden=false;$('#bsave').onclick=()=>save(false);
+  if(c.can_finish){$('#bfin').hidden=false;$('#bfin').onclick=async()=>{
+   if(!confirm('Selesai: simpan terakhir ke dokumen lalu lepas kunci bagian ini?'))return;st('Menyelesaikan…');
+   try{await j('POST',`/checkouts/${coId}/finish`,{});location.href='/?doc='+docId}
+   catch(e){if(e.body&&e.body.can_force){if(confirm(e.message+'\n\nLepas tetap? Perubahan yang gagal digabung hanya tersisa di berkas cadangan.')){try{await j('POST',`/checkouts/${coId}/finish`,{force:true});location.href='/?doc='+docId}catch(e2){st(e2.message,1)}}}else st(e.message,1)}}}
+  setInterval(()=>j('POST',`/checkouts/${coId}/heartbeat`).catch(e=>{if(e.status===404||e.status===403)st('Check-out tidak lagi aktif',1)}),120000);
+  setInterval(()=>{if(modified&&Date.now()-lastSave>300000)save(true)},60000);
+ }catch(e){fail(e.status===401?'Belum login — buka editor blok dulu lalu coba lagi.':e.message)}
+})();
+</script></body></html>

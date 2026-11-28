@@ -5,7 +5,7 @@
 > Perbarui file ini (status, tanggal, centang, temuan baru) sebelum menutup sesi, lalu commit.
 > Jangan menaruh sandi/token di sini. Bahasa pengguna: Indonesia; gaya jawab ringkas (lihat preferensi pengguna).
 
-Terakhir diperbarui: **2026-10-12** (mulai persiapan rilis APK ke Play Store publik — targetSdk 36 + AAB + rename package + privacy policy; lihat §4 paling atas).
+Terakhir diperbarui: **2026-11-28** (mode hybrid Blok ⇄ OnlyOffice Fase 0-3 selesai di kode, lihat §8 — BELUM deploy, uji browser belum); sebelumnya **2026-10-12** (mulai persiapan rilis APK ke Play Store publik — targetSdk 36 + AAB + rename package + privacy policy; lihat §4 paling atas).
 
 ## 1. Tujuan
 Tim (target minimal **500–1000 koneksi**, realistisnya ~100–200 penulis aktif) + AI mengerjakan dokumen resmi
@@ -701,3 +701,18 @@ Urutan blok = kolom `seq` DOUBLE (sisip = titik tengah). Hapus = soft delete. Ri
   Uji data asli (KB 5,4 GB, baca-saja): 0,0-0,5 dtk per jawaban.
 - **Deploy (25 Okt 2026, selesai & terverifikasi):** image `cms-collab:dev` dibangun dari repo (tag cadangan `cms-collab:prev-panduan-20261025-0542`), `CMS_MODULES=none` -> `panduan_blok` di `.env` chp & utama (modul lain tetap terkunci), `docker compose up -d` -> app+worker dibuat ulang (mysql/redis tak tersentuh), cmspanel direstart agar memuat kunci modul baru (jika tidak, panel basi bisa menjatuhkan `panduan_blok` saat operator mengubah modul lain). Uji ujung-ke-ujung di produksi (dokumen uji dibuat lalu dibersihkan): chp — jawaban bot 1,0 dtk dengan kutipan Lampiran II Permen LHK 5/2021 hal. 100; utama — jawaban panduan template; ekspor DOCX tetap normal. Hanya chp punya `/data/tpl/kb/kb.sqlite` (lapis peraturan & dokumen contoh); utama hanya lapis panduan template. Rollback: `docker tag cms-collab:prev-panduan-20261025-0542 cms-collab:dev`, pulihkan `.env` dari `/root/cms-tenants/_shared/deploy-panduan-20261025-0542/env-<slug>.bak`, `docker compose -f compose.yml up -d` di folder tenant; mematikan fitur saja: kembalikan `CMS_MODULES=none` lalu `up -d`.
 - **Batas:** korpus = dokumen yang DIAJUKAN (tak ada data penilai); teks PP 22/2021 hasil OCR (salah huruf -> bisa luput); status berlaku peraturan tak diverifikasi (kolom `catatan` ditampilkan bila ada).
+
+## 8. Mode hybrid Blok ⇄ OnlyOffice per bagian — 28 Nov 2026 (Fase 0-3 SELESAI di kode; BELUM deploy, BELUM diuji di browser)
+Rencana & keputusan final: `docs/rencana-office-hybrid.md` (bagian 11 = status teknis rinci). Ringkas: blok tetap sumber kebenaran; satu bagian (H1/H2 + subtree) di-**check-out** ke Office (kunci rentang utk editor blok, baca-saja), disunting lewat unduh/unggah ATAU OnlyOffice online (co-editing bawaan DS), lalu **digabung atomik** ke blok dgn mempertahankan id (komentar/PIC/DONE/riwayat aman) + bisa diurungkan. Tidak membatalkan keputusan lama (OnlyOffice ditolak sbg mesin utama).
+| Fase | Isi | Kode | Uji |
+|---|---|---|---|
+| 0 | spike round-trip + DS uji | `scripts/office_spike_roundtrip.py` | 2 dok UKL-UPL nyata; DS `onlyoffice/documentserver` di ultra-WSL (`ds-test`, RAM idle ±650MB) |
+| 1 | check-out, kunci rentang, flag/modul | `blockstore` (`cms_section_checkout`, `_check_range`, `CheckoutError`->423), `api.py` (`/docs/<id>/checkouts`, `/checkouts/<id>`), `modules.py` (`office_edit`, `CMS_EDIT_OFFICE`, `CMS_EDIT_BLOCKS`), UI dialog | `office_checkout_test` (34), `office_checkout_api_test` (41) |
+| 2 | fragmen + aligner + merge + undo | `utils/office_merge.py`, `docx_blocks.extract(fragment=True)`, `docx_build(label_blocks=)`, jurnal `office_merge`, `/checkouts/<id>/upload` | `office_merge_test` (34); ekspor+gabung tanpa edit = 0 perubahan pada dokumen nyata |
+| 3 | OnlyOffice online | `utils/office_ds.py`, `cmsapp/office_api.py`, `ui/office.html`, route `/office/<id>`, penyapu di `worker.py` | `office_ds_test` (54, DS tiruan), `office_ds_live_test` (5, DS ASLI) |
+Perbaikan extractor (berlaku juga impor biasa): daftar dari style "List Bullet/Number", paragraf style `Caption`. Celah lama tertutup: sisip blok di bagian terkunci kini diperiksa.
+Env per tenant: modul `office_edit` (operator), `CMS_OFFICE_URL`, `CMS_OFFICE_APP_URL`, `CMS_OFFICE_JWT_SECRET` (=JWT_SECRET DS), opsional `CMS_OFFICE_INTERNAL`, `CMS_OFFICE_MAX`, `CMS_OFFICE_DIR`. Tabel `cms_section_checkout` dibuat otomatis (`CREATE IF NOT EXISTS`) + ada di `init_schema.sql`.
+Gagal SEBELUM pekerjaan ini juga (katalog template/grup modul di lingkungan HP; lulus di container ultra-wsl): `modules_test`, `panel_test`, `tpl_extra_test`.
+**Belum / next:** (1) uji browser: sesi edit nyata, WebSocket via Cloudflare Tunnel/nginx, callback 1/2/6 dari DS asli, perilaku `drop` (tanpa daftar `users`), tampilan `/office/<id>` + dialog (UI hanya dicek sintaks), CSP `frame-ancestors` DS, batas koneksi CE; (2) Fase 5 pengerasan: uji beban >=10 check-out, backup `CMS_OFFICE_DIR/rescue`, knowledge, rilis per tenant lewat modul; (3) Fase 4 opsional (sunting bersamaan bagian SAMA, merge 3 arah); (4) deploy hanya bila user bilang "deploy" (lihat memori cms-deploy-ultra-wsl; DS perlu satu jaringan docker dgn app tenant).
+Batas yang diketahui: blok dipindah di Word = hapus+baru (id hilang); paragraf ditulis ulang total (<~60% mirip) = blok baru; format Word di luar tebal/miring/garis-bawah/sup/sub/tautan/tabel/gambar/daftar hilang (sudah disetujui).
+

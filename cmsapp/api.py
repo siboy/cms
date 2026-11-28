@@ -14,7 +14,7 @@ from werkzeug.utils import secure_filename
 from cmsapp import auth, export, mailer, realtime
 from utils import accounts, blockbot
 from utils import modules as mods
-from utils.blockstore import ConflictError, KINDS, LockedError, PROTECTED_DATA_KEYS, filter_public
+from utils.blockstore import CheckoutError, ConflictError, KINDS, LockedError, PROTECTED_DATA_KEYS, filter_public
 
 bp = Blueprint("api", __name__, url_prefix="/api")
 S = auth.store
@@ -216,7 +216,7 @@ def _conflict(e):
 
 @bp.errorhandler(LockedError)
 def _locked(e):
-    return jsonify(error=str(e)), 423
+    return jsonify(error=str(e), code="checkout" if isinstance(e, CheckoutError) else "locked"), 423
 
 
 @bp.errorhandler(KeyError)
@@ -354,15 +354,159 @@ def patch_doc_meta(doc_id):
         raise ValueError("caption_numbering: 'global' atau 'per_chapter'")
     if "export_guide" in d:
         d["export_guide"] = bool(d["export_guide"])
+    if "edit_mode" in d:
+        if d["edit_mode"] not in ("blocks", "hybrid"):
+            raise ValueError("edit_mode: 'blocks' atau 'hybrid' ('office' belum diaktifkan)")
+        if d["edit_mode"] == "hybrid" and not mods.office_on():
+            return jsonify(error=mods.locked_message("office_edit"), code="module_locked", module="office_edit"), 403
     if "open_edit" in d:
         if not auth.has_perm(g.user, "pic_assign"):
             abort(403, description="hanya yang berizin Tandai/Lepas PIC")
         d["open_edit"] = bool(d["open_edit"])
-    meta = S().set_doc_meta(doc_id, **{k: d[k] for k in ("caption_numbering", "export_guide", "open_edit") if k in d})
+    meta = S().set_doc_meta(doc_id, **{k: d[k] for k in ("caption_numbering", "export_guide", "open_edit", "edit_mode") if k in d})
     if "open_edit" in d:
         S().log_activity(g.user["username"], "doc.open_edit", doc_id=doc_id, target_type="doc",
                          summary="semua tim penulis boleh edit" if d["open_edit"] else "hanya yang ditunjuk")
     return jsonify(meta=meta)
+
+
+# ---------------------------------------------------------------- check-out bagian ke Office (docs/rencana-office-hybrid.md)
+def _co_or_404(co_id: int) -> dict:
+    co = S().get_checkout(co_id)
+    if not auth.can_view_doc(co["doc_id"]):
+        abort(404, description=f"check-out {co_id} tidak ada")
+    return co
+
+
+def _co_public(co: dict) -> dict:
+    return {k: co[k] for k in ("id", "doc_id", "root_id", "first_id", "last_id", "level", "title", "status", "created_by",
+                               "created_at", "expires_at", "ended_by", "ended_at", "note", "last_error", "last_merge_at") if k in co}
+
+
+def _co_manage(co: dict) -> bool:
+    """Pemilik check-out atau pemegang outline_manage (ambil alih)."""
+    return co["created_by"] == g.user["username"] or auth.has_perm(g.user, "outline_manage")
+
+
+@bp.get("/docs/<int:doc_id>/checkouts")
+@auth.require()
+def list_checkouts(doc_id):
+    """Status fitur + check-out aktif dokumen (banner & tombol 'Edit di Office' di UI)."""
+    from utils import office_ds
+    return jsonify(enabled=mods.office_on(), office_ready=mods.office_on() and office_ds.ready(), max_level=2, me=g.user["username"], checkouts=S().list_checkouts(doc_id),
+                   edit_mode=S().get_doc_meta(doc_id).get("edit_mode", "blocks"))
+
+
+@bp.post("/docs/<int:doc_id>/checkouts")
+@auth.require("block_edit_all", "block_edit_assigned")
+def create_checkout(doc_id):
+    """Check-out heading H1/H2 + subtree: {root_id, note?}. Syarat: modul office_edit aktif, pengguna berhak mengedit SEMUA blok
+    bagian itu (PIC), tak ada check-out lain yang beririsan, tak ada blok yang sedang dikunci orang lain."""
+    if not mods.office_on():
+        return jsonify(error=mods.locked_message("office_edit"), code="module_locked", module="office_edit"), 403
+    d = body()
+    root = S().get_block(int(d.get("root_id") or 0))
+    if root["doc_id"] != doc_id:
+        raise ValueError("root_id bukan blok dokumen ini")
+    ids = S().subtree_ids(root["id"])
+    if not auth.has_perm(g.user, "block_edit_all"):
+        blocks = {b["id"]: b for b in S().list_blocks(doc_id)}
+        for i in ids:
+            b = blocks.get(i)
+            if b and b["kind"] in ("heading", "table", "image", "caption") and not auth.can_edit(doc_id, i):
+                abort(403, description="Anda tidak ditugaskan pada seluruh bagian ini (ada sub-bagian milik PIC lain)")
+    co = S().checkout_section(doc_id, root["id"], g.user["username"], note=str(d.get("note") or ""))
+    emit(doc_id, "checkout", force_global=True, id=root["id"], co=co["id"], log_action="doc.checkout",
+         log_summary=f'check-out "{co["title"]}" ke Office ({len(ids)} blok)')
+    return jsonify(checkout=_co_public(co), blocks=len(ids)), 201
+
+
+@bp.delete("/checkouts/<int:co_id>")
+@auth.require()
+def end_checkout(co_id):
+    """Lepas check-out (pemilik) atau ambil alih (pemegang outline_manage). Fase 1: hasil Office TIDAK dimerge
+    (mesin merge = Fase 2); isi bagian di database tetap seperti saat check-out."""
+    co = _co_or_404(co_id)
+    if not _co_manage(co):
+        abort(403, description="hanya pemilik check-out atau pengelola outline")
+    taken = co["created_by"] != g.user["username"]
+    co = S().end_checkout(co_id, g.user["username"], "taken_over" if taken else "released")
+    try:                                                    # keluarkan penyunting dari sesi Office (best effort)
+        from utils import office_ds
+        if office_ds.ready():
+            office_ds.drop_session(co)
+    except Exception as e:                                  # noqa: BLE001
+        current_app.logger.warning("drop sesi Office check-out %s: %r", co_id, e)
+    emit(co["doc_id"], "checkout", force_global=True, id=co["root_id"], co=co_id, log_action="doc.checkout",
+         log_summary=f'{"ambil alih" if taken else "lepas"} check-out "{co["title"]}"')
+    return jsonify(checkout=_co_public(co))
+
+
+@bp.post("/checkouts/<int:co_id>/heartbeat")
+@auth.require()
+def heartbeat_checkout(co_id):
+    co = _co_or_404(co_id)
+    if co["created_by"] != g.user["username"]:
+        abort(403, description="bukan check-out Anda")
+    if co["status"] != "active":
+        raise KeyError(f"check-out {co_id} tidak aktif")
+    S().co_seen(co_id)                                      # = touch_checkout + tandai editor terbuka (kuota koneksi Office)
+    return jsonify(expires_at=S().get_checkout(co_id)["expires_at"])
+
+
+@bp.get("/checkouts/<int:co_id>/download")
+@auth.require()
+def download_checkout(co_id):
+    """Unduh bagian ini sebagai .docx fragmen (nomor heading/caption mengikuti dokumen utuh; blok tersembunyi/petunjuk/daftar
+    otomatis/page break TIDAK ikut dan tak akan disentuh saat digabung)."""
+    from utils import office_merge
+    co = _co_or_404(co_id)
+    if not _co_manage(co):
+        abort(403, description="hanya pemilik check-out atau pengelola outline")
+    tmp = os.path.join(tempfile.mkdtemp(prefix="co_"), "bagian.docx")
+    office_merge.export_fragment(S(), co, tmp)
+    return send_file(tmp, as_attachment=True, download_name=secure_filename(f"{co['title'] or 'bagian'}.docx") or "bagian.docx")
+
+
+@bp.post("/checkouts/<int:co_id>/upload")
+@auth.require()
+def upload_checkout(co_id):
+    """Gabungkan hasil sunting Office ke dokumen: multipart `file` (.docx hasil unduhan yang disunting).
+    ?preview=1 -> hanya laporan (tak mengubah apa pun). ?keep=1 -> check-out tetap berjalan (BASE disegarkan); default
+    selesai (status merged, kunci dilepas). Atomik: gagal = tak ada yang berubah. Bisa diurungkan lewat jurnal."""
+    from utils import office_merge
+    co = _co_or_404(co_id)
+    if co["created_by"] != g.user["username"]:
+        abort(403, description="hanya pemilik check-out yang boleh mengunggah hasilnya")
+    if co["status"] != "active":
+        raise KeyError(f"check-out {co_id} tidak aktif")
+    f = request.files.get("file")
+    if f is None or not (f.filename or "").lower().endswith(".docx"):
+        raise ValueError("unggah berkas .docx hasil unduhan bagian ini")
+    wd = tempfile.mkdtemp(prefix="co_up_")
+    path = os.path.join(wd, "hasil.docx")
+    f.save(path)
+    try:
+        plan = office_merge.plan_merge(S(), co, path, os.path.join(wd, "media"))
+    except office_merge.MergeError as e:
+        return jsonify(error=str(e), code="merge_rejected"), 422
+    except Exception as e:                                  # noqa: BLE001  (docx rusak, dsb.)
+        return jsonify(error=f"berkas tak bisa dibaca sebagai .docx: {e}", code="bad_docx"), 400
+    if request.args.get("preview") == "1":
+        return jsonify(report=plan["report"], preview=True)
+    keep = request.args.get("keep") == "1"
+    try:
+        data = office_merge.apply_merge(S(), co, plan, g.user["username"], keep=keep, expect_mrev=co.get("mrev"))
+    except office_merge.MergeError as e:
+        return jsonify(error=str(e), code="merge_rejected"), 422
+    rp = plan["report"]
+    label = (f'Office: bagian “{jn.snip(co["title"] or "", 50)}” digabung — {rp["diubah"]} diubah, {rp["baru"]} baru, '
+             f'{rp["dihapus"]} dihapus')
+    j = None
+    if data["upd"] or data["ins"] or data["del"]:
+        j = jrec(co["doc_id"], "office_merge", label, data)
+    emit(co["doc_id"], "checkout", force_global=True, id=co["root_id"], co=co_id, log_action="doc.office_merge", log_summary=label)
+    return jsonify(report=rp, keep=keep, journal=j)
 
 
 @bp.get("/docs/<int:doc_id>/outline")
@@ -454,6 +598,7 @@ def _blocks_payload(doc_id):
     open_edit = edit_assigned and auth.doc_open_edit(doc_id)
     restrict = view_restricted()
     visible_heads = s.visible_headings_for_user(doc_id, g.user["id"]) if restrict else None
+    cos = s.list_checkouts(doc_id)
     res = []
     stack: list[tuple[int, list]] = []  # (level, pics) heading yg sedang terbuka, paling spesifik terakhir
     for b in bl:
@@ -484,6 +629,11 @@ def _blocks_payload(doc_id):
             o["can_edit"] = any(p["user_id"] == g.user["id"] for p in scope_pics)
         else:
             o["can_edit"] = False
+        for co in cos:                                   # bagian sedang di Office -> baca-saja utk editor blok
+            if co["seq_from"] <= b["seq"] <= co["seq_to"]:
+                o["can_edit"] = False
+                o["checkout"] = {"id": co["id"], "by": co["created_by"], "title": co["title"]}
+                break
         if restrict:
             if b["kind"] == "heading":
                 if b["id"] not in visible_heads:

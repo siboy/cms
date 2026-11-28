@@ -18,6 +18,7 @@ MODULES: list[dict] = [
     {"key": "proyek_lokasi", "group": "Platform", "label": "Proyek: lokasi & wilayah studi", "desc": "Layer koordinat (peta SVG, impor CSV) dan checklist wilayah studi kab/kota-kecamatan-desa."},
     {"key": "proyek_simulasi", "group": "Platform", "label": "Proyek: tugas & pelacakan simulasi", "desc": "Penugasan simulasi ke tenaga ahli dan status sudah/belum disimulasikan di detail proyek."},
     {"key": "panduan_blok", "group": "Platform", "label": "Panduan otomatis di kotak komentar blok", "desc": "Pertanyaan di kotak komentar sebuah blok dijawab otomatis di utas yang sama: petunjuk template, alat hitung, kutipan peraturan resmi, dan praktik dokumen contoh (butuh basis pengetahuan /data/tpl/kb)."},
+    {"key": "office_edit", "group": "Platform", "label": "Edit bagian laporan di Office (OnlyOffice)", "desc": "Mode hybrid: satu bagian (H1/H2 + sub-bagian) di-check-out dan disunting lewat Office online, sisanya tetap lewat editor blok. Terkunci bawaan; dibuka operator di cmspanel. Butuh Document Server (CMS_OFFICE_URL)."},
     # ---- fitur premium tenant (TERSEMBUNYI bawaan: tak tampil di UI & ditolak API sampai diaktifkan operator ATAU dibeli tenant 1 tahun)
     {"key": "import_outline", "group": "Premium", "label": "Impor outline dari dokumen/proyek lain", "desc": "Menyalin outline (judul bab/sub-bab) dari dokumen lain, termasuk milik proyek lain, jadi dokumen laporan baru. Tersembunyi bawaan; aktif lewat cmspanel (operator) atau langganan 1 tahun yang dibeli admin tenant."},
     # ---- engine perhitungan & simulasi (per topik)
@@ -209,3 +210,15 @@ def locked_message(key: str) -> str:
         return (f"Engine “{LABEL.get(key, key)}” belum dilisensikan untuk akun Anda. Buka menu ⋮ → 🛒 Toko Engine untuk membeli, "
                 f"atau minta admin membelikan/memberi lisensinya.")
     return f"Modul “{LABEL.get(key, key)}” belum diaktifkan untuk perusahaan Anda. Pembelian (pembayaran) dan aktivasi dilakukan oleh penyedia layanan."
+
+
+# ---- mode hybrid editor (docs/rencana-office-hybrid.md)
+def blocks_allowed() -> bool:
+    """Env CMS_EDIT_BLOCKS: '0' = editor blok dimatikan utk tenant ini (disiapkan utk mode office-only; bawaan '1')."""
+    return os.environ.get("CMS_EDIT_BLOCKS", "1").strip() != "0"
+
+
+def office_on() -> bool:
+    """Fitur check-out ke Office tersedia: modul `office_edit` dibuka operator DAN env CMS_EDIT_OFFICE bukan '0' (saklar darurat,
+    bawaan '1' -- gerbang utamanya modul yang terkunci bawaan)."""
+    return is_on("office_edit") and os.environ.get("CMS_EDIT_OFFICE", "1").strip() != "0"

@@ -333,14 +333,17 @@ def compute_labels(blocks: list[dict], per_chapter_captions: bool = False) -> tu
 
 
 class Builder:
-    def __init__(self, blocks, assets, meta, media_root=""):
+    def __init__(self, blocks, assets, meta, media_root="", label_blocks=None):
         self.blocks = _filter_hidden(sorted(blocks, key=lambda b: b["seq"]))
         self.assets = {a["sha1"]: a for a in assets}
         self.meta = meta
         self.media_root = media_root
         self.doc = Document()
+        # fragmen bagian (check-out Office): nomor heading/caption dihitung dari SELURUH dokumen (label_blocks) supaya
+        # "2.1" di Office = "2.1" di dokumen, bukan mulai dari 1 lagi
+        lb = _filter_hidden(sorted(label_blocks, key=lambda b: b["seq"])) if label_blocks else self.blocks
         self.labels, self.caption_reset = compute_labels(
-            self.blocks, per_chapter_captions=meta.get("caption_numbering") == "per_chapter")
+            lb, per_chapter_captions=meta.get("caption_numbering") == "per_chapter")
         self.fresh_cells: set[int] = set()
         self._num_ctx = None    # (container id, num id) untuk daftar bernomor yang sedang berjalan
         self.stats = {"blocks": 0, "tables": 0, "images": 0, "missing_images": 0}
@@ -691,5 +694,5 @@ class Builder:
         return self.stats
 
 
-def build_docx(blocks, assets, meta, out_path, media_root=""):
-    return Builder(blocks, assets, meta, media_root).build(out_path)
+def build_docx(blocks, assets, meta, out_path, media_root="", label_blocks=None):
+    return Builder(blocks, assets, meta, media_root, label_blocks).build(out_path)

@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import contextvars
 import shutil
 import sqlite3
 from contextlib import contextmanager
@@ -68,6 +69,36 @@ class ConflictError(RuntimeError):
 
 class LockedError(PermissionError):
     pass
+
+
+class CheckoutError(LockedError):
+    """Blok berada di bagian yang sedang di-check-out ke Office (rentang terkunci utk editor blok) -> API 423."""
+
+
+# id check-out yang BOLEH menulis ke rentangnya sendiri (dipakai mesin merge Fase 2: `with store.checkout_bypass(id):`)
+_CO_BYPASS: contextvars.ContextVar = contextvars.ContextVar("cms_checkout_bypass", default=None)
+CO_STATUSES = ("active", "released", "merged", "taken_over", "expired")
+CO_MAX_LEVEL = 2          # keputusan 2026-11-28: hanya H1 dan H2 yang boleh di-check-out
+CO_DDL_SQLITE = """
+CREATE TABLE IF NOT EXISTS cms_section_checkout (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, doc_id INTEGER NOT NULL, root_id INTEGER NOT NULL,
+    first_id INTEGER NOT NULL, last_id INTEGER NOT NULL, level INTEGER NOT NULL DEFAULT 1, title TEXT,
+    status TEXT NOT NULL DEFAULT 'active', created_by TEXT, created_at TEXT, expires_at TEXT,
+    ended_by TEXT, ended_at TEXT, base TEXT, note TEXT,
+    rev INTEGER NOT NULL DEFAULT 0, mrev INTEGER NOT NULL DEFAULT 0, seen_at TEXT, last_error TEXT, last_merge_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_co_doc ON cms_section_checkout(doc_id, status);
+"""
+CO_DDL_MYSQL = """
+CREATE TABLE IF NOT EXISTS cms_section_checkout (
+    id INT AUTO_INCREMENT PRIMARY KEY, doc_id INT NOT NULL, root_id INT NOT NULL,
+    first_id INT NOT NULL, last_id INT NOT NULL, level TINYINT NOT NULL DEFAULT 1, title VARCHAR(500) DEFAULT NULL,
+    status VARCHAR(12) NOT NULL DEFAULT 'active', created_by VARCHAR(100) DEFAULT NULL,
+    created_at VARCHAR(19) DEFAULT NULL, expires_at VARCHAR(19) DEFAULT NULL,
+    ended_by VARCHAR(100) DEFAULT NULL, ended_at VARCHAR(19) DEFAULT NULL, base LONGTEXT, note VARCHAR(255) DEFAULT NULL,
+    rev INT NOT NULL DEFAULT 0, mrev INT NOT NULL DEFAULT 0, seen_at VARCHAR(19) DEFAULT NULL, last_error VARCHAR(500) DEFAULT NULL,
+    last_merge_at VARCHAR(19) DEFAULT NULL,
+    KEY idx_co_doc (doc_id, status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
 
 
 SQLITE_DDL = """
@@ -243,6 +274,7 @@ class BlockStore:
             raise RuntimeError("MySQL: jalankan scripts/init_schema.sql (make init-schema)")
         with self._tx() as c:
             c.executescript(SQLITE_DDL)
+            c.executescript(CO_DDL_SQLITE)
 
     # ------------------------------------------------------------ dokumen
     def import_result(self, result: dict, media_dir: str, uploaded_by: str = "", orig_path: str = "") -> int:
@@ -537,6 +569,190 @@ class BlockStore:
             cur = self._x(c, "UPDATE cms_blocks SET locked_by=NULL, locked_until=NULL WHERE id=? AND locked_by=?", (block_id, user))
             return cur.rowcount > 0
 
+    # ------------------------------------------------------------ check-out bagian ke Office (rencana-office-hybrid.md)
+    # Satu bagian (H1/H2 + seluruh subtree) dipegang SATU mesin pada satu waktu. Rentang disimpan sebagai id blok
+    # pertama/terakhir (BUKAN seq: _renumber mengubah seq) dan diterjemahkan ke seq saat dicek.
+    _co_ready = False
+
+    def _ensure_co(self, c):
+        if not self._co_ready:
+            if self.dialect == "sqlite":
+                for st in CO_DDL_SQLITE.split(";"):      # executescript meng-commit transaksi berjalan -> eksekusi satu-satu
+                    if st.strip():
+                        self._x(c, st)
+            else:
+                self._x(c, CO_DDL_MYSQL)
+            self._co_ready = True
+
+    @contextmanager
+    def checkout_bypass(self, checkout_id: int):
+        """Dalam blok `with`, penulisan ke rentang check-out `checkout_id` diizinkan (hanya mesin merge yang memakainya)."""
+        tok = _CO_BYPASS.set(checkout_id)
+        try:
+            yield
+        finally:
+            _CO_BYPASS.reset(tok)
+
+    def _co_rows(self, c, doc_id: int) -> list[dict]:
+        """Check-out AKTIF (belum kedaluwarsa) dokumen ini + rentang seq-nya. Biasanya kosong -> satu query murah."""
+        self._ensure_co(c)
+        rows = self._all(c, "SELECT * FROM cms_section_checkout WHERE doc_id=? AND status='active' AND (expires_at IS NULL OR expires_at > ?)",
+                         (doc_id, _now()))
+        for r in rows:
+            a = self._one(c, "SELECT seq FROM cms_blocks WHERE id=?", (r["first_id"],))
+            b = self._one(c, "SELECT seq FROM cms_blocks WHERE id=?", (r["last_id"],))
+            r["seq_from"], r["seq_to"] = (a["seq"] if a else 0), (b["seq"] if b else -1)
+        return rows
+
+    def _check_range(self, c, doc_id, seq):
+        by = _CO_BYPASS.get()
+        for r in self._co_rows(c, doc_id):
+            if r["id"] != by and r["seq_from"] <= seq <= r["seq_to"]:
+                raise CheckoutError(f"bagian \"{r['title'] or r['root_id']}\" sedang diedit di Office oleh {r['created_by']} "
+                                    f"(check-out #{r['id']}) - blok di dalamnya baca-saja")
+
+    def checkout_section(self, doc_id: int, root_id: int, user: str, ttl_hours: float = 12, note: str = "") -> dict:
+        """Check-out heading H1/H2 + seluruh subtree. Ditolak bila level > 2, rentang beririsan dengan check-out aktif
+        lain, atau ada blok di dalamnya yang sedang dikunci pengguna lain (lock blok)."""
+        root = self.get_block(root_id)
+        if root["doc_id"] != doc_id or root["kind"] != "heading":
+            raise ValueError("check-out hanya untuk blok heading di dokumen ini")
+        if root["level"] > CO_MAX_LEVEL:
+            raise ValueError(f"check-out hanya untuk heading level 1-{CO_MAX_LEVEL}")
+        rd = root.get("data") or {}
+        if rd.get("hidden") or rd.get("generated") or rd.get("skip_build") or rd.get("source") == "template_guide":
+            raise ValueError("heading ini disembunyikan / penanda daftar otomatis: tak bisa di-check-out ke Office")
+        ids = self.subtree_ids(root_id)
+        with self._tx() as c:
+            rows = [self._one(c, "SELECT * FROM cms_blocks WHERE id=?", (i,)) for i in ids]
+            for r in rows:
+                self._check_lock(r, user)
+            lo, hi = rows[0]["seq"], rows[-1]["seq"]
+            for o in self._co_rows(c, doc_id):
+                if o["seq_from"] <= hi and lo <= o["seq_to"]:
+                    raise CheckoutError(f"bagian ini beririsan dengan check-out #{o['id']} ({o['title'] or o['root_id']}) oleh {o['created_by']}")
+            base = [{"id": r["id"], "version": r["version"], "kind": r["kind"], "level": r["level"],
+                     "hash": hashlib.sha1(((r["text"] or "") + "\x00" + (r["data"] or "")).encode()).hexdigest()[:12]} for r in rows]
+            exp = (datetime.now() + timedelta(hours=ttl_hours)).strftime("%Y-%m-%d %H:%M:%S")
+            cur = self._x(c, "INSERT INTO cms_section_checkout(doc_id,root_id,first_id,last_id,level,title,status,created_by,created_at,"
+                             "expires_at,base,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (doc_id, root_id, ids[0], ids[-1], root["level"], plain(root["text"] or "")[:500], "active", user, _now(), exp,
+                           json.dumps(base), note[:255]))
+            co_id = cur.lastrowid
+        return self.get_checkout(co_id)
+
+    # --- sesi Office (Fase 3): rev = nomor sesi DS (utk document.key; naik tiap sesi ditutup), mrev = penghitung merge (kendali konkurensi)
+    def co_seen(self, co_id: int, ttl_hours: float = 12) -> None:
+        """Penyunting masih membuka editor: tandai + perpanjang masa berlaku."""
+        exp = (datetime.now() + timedelta(hours=ttl_hours)).strftime("%Y-%m-%d %H:%M:%S")
+        with self._tx() as c:
+            self._ensure_co(c)
+            self._x(c, "UPDATE cms_section_checkout SET seen_at=?, expires_at=? WHERE id=? AND status='active'", (_now(), exp, co_id))
+
+    def co_close_session(self, co_id: int) -> None:
+        with self._tx() as c:
+            self._ensure_co(c)
+            self._x(c, "UPDATE cms_section_checkout SET rev=rev+1 WHERE id=?", (co_id,))
+
+    def co_set_error(self, co_id: int, msg: Optional[str]) -> None:
+        with self._tx() as c:
+            self._ensure_co(c)
+            self._x(c, "UPDATE cms_section_checkout SET last_error=? WHERE id=?", ((msg or None) and msg[:500], co_id))
+
+    def co_open_count(self, exclude_id: int = 0, within_s: int = 300) -> int:
+        """Jumlah check-out aktif yang editornya terbuka (heartbeat dalam `within_s` dtk) di tenant ini — utk kuota koneksi DS."""
+        since = (datetime.now() - timedelta(seconds=within_s)).strftime("%Y-%m-%d %H:%M:%S")
+        with self._tx() as c:
+            self._ensure_co(c)
+            r = self._one(c, "SELECT COUNT(*) AS n FROM cms_section_checkout WHERE status='active' AND id<>? AND seen_at IS NOT NULL AND seen_at>=?",
+                          (exclude_id, since))
+        return int(r["n"])
+
+    def due_checkouts(self) -> list[dict]:
+        """Check-out aktif yang sudah lewat masa berlaku (belum ditandai) — utk disapu worker (forcesave+merge dulu, baru expire)."""
+        with self._tx() as c:
+            self._ensure_co(c)
+            return self._all(c, "SELECT * FROM cms_section_checkout WHERE status='active' AND expires_at IS NOT NULL AND expires_at<=?", (_now(),))
+
+    def expire_checkouts(self) -> list[dict]:
+        """Tandai check-out aktif yang lewat masa berlaku sebagai 'expired' (kunci lepas). Return baris yang ditandai."""
+        with self._tx() as c:
+            self._ensure_co(c)
+            rows = self._all(c, "SELECT * FROM cms_section_checkout WHERE status='active' AND expires_at IS NOT NULL AND expires_at<=?", (_now(),))
+            for r in rows:
+                self._x(c, "UPDATE cms_section_checkout SET status='expired', ended_by='sistem', ended_at=? WHERE id=? AND status='active'", (_now(), r["id"]))
+        return rows
+
+    def user_id_by_name(self, username: str) -> Optional[int]:
+        try:
+            with self._tx() as c:
+                r = self._one(c, "SELECT id FROM cms_users WHERE username=?", (username,))
+            return r["id"] if r else None
+        except Exception:                                    # noqa: BLE001  (SQLite uji tanpa cms_users)
+            return None
+
+    def office_revert(self, d: dict, undo: bool, user: str) -> None:
+        """Urungkan (undo=True) / ulangi satu merge Office (data jurnal `office_merge`: upd[{id,old,new}], ins[ids], del[ids]) dalam
+        SATU transaksi. Ditolak bila blok sudah diubah lagi sesudah merge, atau bagiannya sedang di-check-out lagi."""
+        with self._tx() as c:
+            for u in d.get("upd", []):
+                r = self._one(c, "SELECT * FROM cms_blocks WHERE id=?", (u["id"],))
+                exp = u["new"] if undo else u["old"]       # keadaan yang HARUS ada sekarang agar aman dibalik
+                if r["deleted_at"] or (r["text"] or "") != exp["text"] or r["kind"] != exp["kind"]:
+                    raise ValueError("ada blok yang sudah diubah/dihapus lagi setelah merge Office; urungkan perubahan yang lebih baru dulu")
+            for i in d.get("ins", []):
+                r = self._one(c, "SELECT deleted_at FROM cms_blocks WHERE id=?", (i,))
+                if not r or (undo and r["deleted_at"]) or (not undo and not r["deleted_at"]):
+                    raise ValueError("blok hasil merge Office sudah berubah keadaannya; urungkan perubahan yang lebih baru dulu")
+            for i in d.get("del", []):
+                r = self._one(c, "SELECT deleted_at FROM cms_blocks WHERE id=?", (i,))
+                if not r or (undo and not r["deleted_at"]) or (not undo and r["deleted_at"]):
+                    raise ValueError("blok hasil merge Office sudah berubah keadaannya; urungkan perubahan yang lebih baru dulu")
+            for i in d.get("del", []):
+                self._mutate_in(c, i, user, None, {"deleted_at": None if undo else _now()}, "undelete (office)" if undo else "delete (office)")
+            for u in d.get("upd", []):
+                v = u["old"] if undo else u["new"]
+                self._mutate_in(c, u["id"], user, None,
+                                {"text": v["text"], "plain": plain(v["text"] or ""), "data": json.dumps(v["data"], ensure_ascii=False),
+                                 "kind": v["kind"], "level": v["level"]}, "urungkan office" if undo else "ulangi office")
+            for i in d.get("ins", []):
+                self._mutate_in(c, i, user, None, {"deleted_at": _now() if undo else None}, "delete (office)" if undo else "undelete (office)")
+
+    def get_checkout(self, co_id: int) -> dict:
+        with self._tx() as c:
+            self._ensure_co(c)
+            r = self._one(c, "SELECT * FROM cms_section_checkout WHERE id=?", (co_id,))
+        if not r:
+            raise KeyError(f"check-out {co_id} tidak ada")
+        r["base"] = json.loads(r["base"] or "[]")
+        return r
+
+    def list_checkouts(self, doc_id: int) -> list[dict]:
+        """Check-out aktif dokumen (tanpa base, ringkas) -- utk UI: banner + baca-saja."""
+        with self._tx() as c:
+            rows = self._co_rows(c, doc_id)
+        return [{k: r[k] for k in ("id", "root_id", "first_id", "last_id", "seq_from", "seq_to", "level", "title", "created_by", "created_at", "expires_at", "note",
+                                          "rev", "mrev", "seen_at", "last_error", "last_merge_at")}
+                for r in rows]
+
+    def end_checkout(self, co_id: int, user: str, status: str = "released") -> dict:
+        if status not in CO_STATUSES or status == "active":
+            raise ValueError("status akhir tidak valid")
+        with self._tx() as c:
+            self._ensure_co(c)
+            cur = self._x(c, "UPDATE cms_section_checkout SET status=?, ended_by=?, ended_at=? WHERE id=? AND status='active'",
+                          (status, user, _now(), co_id))
+            if cur.rowcount == 0:
+                raise KeyError(f"check-out {co_id} tidak aktif")
+        return self.get_checkout(co_id)
+
+    def touch_checkout(self, co_id: int, ttl_hours: float = 12) -> str:
+        exp = (datetime.now() + timedelta(hours=ttl_hours)).strftime("%Y-%m-%d %H:%M:%S")
+        with self._tx() as c:
+            self._ensure_co(c)
+            self._x(c, "UPDATE cms_section_checkout SET expires_at=? WHERE id=? AND status='active'", (exp, co_id))
+        return exp
+
     def _snapshot(self, c, r: dict, user: str, note: str = ""):
         self._x(c, "INSERT INTO cms_block_history(block_id,version,text,data,changed_by,changed_at,note) VALUES (?,?,?,?,?,?,?)",
                 (r["id"], r["version"], r["text"], r["data"] if isinstance(r["data"], str) else json.dumps(r["data"]),
@@ -548,6 +764,7 @@ class BlockStore:
         if not r:
             raise KeyError(f"blok {block_id} tidak ada")
         self._check_lock(r, user)
+        self._check_range(c, r["doc_id"], r["seq"])
         if expected_version is not None and r["version"] != expected_version:
             raise ConflictError(f"blok {block_id} sudah versi {r['version']} (Anda memegang {expected_version})")
         self._snapshot(c, r, user, note)
@@ -1277,7 +1494,13 @@ class BlockStore:
             self._x(c, "UPDATE cms_blocks SET seq=? WHERE id=?", (i * GAP, r["id"]))
 
     def _next_seq(self, c, doc_id: int, after_id: Optional[int], exclude_id: Optional[int] = None) -> tuple[float, Optional[dict]]:
-        """seq baru tepat setelah blok after_id (None = paling awal). Return (seq, anchor)."""
+        """seq baru tepat setelah blok after_id (None = paling awal). Return (seq, anchor). Posisi di dalam rentang
+        check-out aktif ditolak (menutup celah sisip/pindah ke bagian yang sedang di Office)."""
+        seq, anchor = self._next_seq0(c, doc_id, after_id, exclude_id)
+        self._check_range(c, doc_id, seq)
+        return seq, anchor
+
+    def _next_seq0(self, c, doc_id: int, after_id: Optional[int], exclude_id: Optional[int] = None) -> tuple[float, Optional[dict]]:
         for _ in range(2):
             anchor = None
             excl = " AND id<>?" if exclude_id else ""
@@ -1310,6 +1533,12 @@ class BlockStore:
 
     def insert_block(self, doc_id: int, after_id: Optional[int], kind: str, text: str = "", level: int = 0,
                      data: Optional[dict] = None, part: Optional[str] = None, user: str = "") -> int:
+        with self._tx() as c:
+            return self._insert_in(c, doc_id, after_id, kind, text, level, data, part, user)
+
+    def _insert_in(self, c, doc_id: int, after_id: Optional[int], kind: str, text: str = "", level: int = 0,
+                   data: Optional[dict] = None, part: Optional[str] = None, user: str = "") -> int:
+        """Isi insert_block di dalam transaksi `c` milik pemanggil (mesin merge Office menyisipkan banyak blok atomik)."""
         if kind not in KINDS:
             raise ValueError(f"kind harus salah satu {sorted(KINDS)}")
         if kind == "heading" and not 1 <= level <= 4:
@@ -1319,25 +1548,24 @@ class BlockStore:
             data.setdefault("subtype", "tabel")
         if kind == "list_item":
             data.setdefault("ordered", False)
-        with self._tx() as c:
-            seq, anchor = self._next_seq(c, doc_id, after_id)
-            if part is None:
-                if anchor:
-                    part = anchor["part"]
-                else:
-                    first = self._one(c, "SELECT part FROM cms_blocks WHERE doc_id=? AND deleted_at IS NULL ORDER BY seq, id", (doc_id,))
-                    part = first["part"] if first else "body"
-            if part not in PARTS:
-                raise ValueError(f"part harus salah satu {PARTS}")
-            if kind == "heading" and level == 1 and part == "body" and "numbered" not in data:
-                data.update(self._chapter_num_data(c, doc_id))
-            data_json = json.dumps(data, ensure_ascii=False)
-            cur = self._x(c, "INSERT INTO cms_blocks(doc_id,seq,part,kind,level,style,text,plain,data,updated_by,updated_at) "
-                             "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                          (doc_id, seq, part, kind, level, "", text, plain(text), data_json, user, _now()))
-            block_id = cur.lastrowid
-            self._snapshot(c, {"id": block_id, "version": 1, "text": text, "data": data_json, "updated_by": user}, user, "tambah")
-            return block_id
+        seq, anchor = self._next_seq(c, doc_id, after_id)
+        if part is None:
+            if anchor:
+                part = anchor["part"]
+            else:
+                first = self._one(c, "SELECT part FROM cms_blocks WHERE doc_id=? AND deleted_at IS NULL ORDER BY seq, id", (doc_id,))
+                part = first["part"] if first else "body"
+        if part not in PARTS:
+            raise ValueError(f"part harus salah satu {PARTS}")
+        if kind == "heading" and level == 1 and part == "body" and "numbered" not in data:
+            data.update(self._chapter_num_data(c, doc_id))
+        data_json = json.dumps(data, ensure_ascii=False)
+        cur = self._x(c, "INSERT INTO cms_blocks(doc_id,seq,part,kind,level,style,text,plain,data,updated_by,updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      (doc_id, seq, part, kind, level, "", text, plain(text), data_json, user, _now()))
+        block_id = cur.lastrowid
+        self._snapshot(c, {"id": block_id, "version": 1, "text": text, "data": data_json, "updated_by": user}, user, "tambah")
+        return block_id
 
     def move_block(self, block_id: int, after_id: Optional[int], user: str = "", expected_version: Optional[int] = None):
         """Pindahkan blok ke setelah after_id (None = paling awal)."""
@@ -1353,6 +1581,7 @@ class BlockStore:
         if after_id == block_id:
             raise ValueError("tidak bisa dipindah ke dirinya sendiri")
         self._check_lock(r, user)
+        self._check_range(c, r["doc_id"], r["seq"])
         if expected_version is not None and r["version"] != expected_version:
             raise ConflictError(f"blok {block_id} sudah versi {r['version']}")
         seq, anchor = self._next_seq(c, r["doc_id"], after_id, exclude_id=block_id)

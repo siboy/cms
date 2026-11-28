@@ -1,0 +1,233 @@
+"""Uji integrasi OnlyOffice (SQLite + Document Server TIRUAN): python3 scripts/office_ds_test.py
+DS tiruan = server HTTP lokal (berkas hasil + /command). Yang diuji: JWT, token berkas/callback, kuota, status callback 1/2/4/6/3,
+SSRF (host url callback diabaikan), konkurensi merge, cadangan saat gabung gagal, simpan/selesai, penyapu kedaluwarsa.
+Uji langsung ke DS asli: scripts/office_ds_live_test.py (di ultra-WSL)."""
+import io, json, os, sys, tempfile, threading, time, zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from docx import Document
+from flask import Flask
+from cmsapp import api, auth, realtime, office_api, journal_api
+from utils import blockstore as bs, office_ds as ods, office_merge as om
+
+N = [0, 0]
+def ok(cond, name):
+    N[0 if cond else 1] += 1
+    print(("  ok   " if cond else "  GAGAL ") + name)
+
+W = tempfile.mkdtemp()
+s = bs.open_sqlite(os.path.join(W, "t.db"))
+with s._tx() as c:
+    s._x(c, "INSERT INTO cms_documents(filename, manifest, media_dir) VALUES ('t', '{}', ?)", (os.path.join(W, "media"),))
+D = 1
+I = {}
+def ins(k, after, kind, text="", level=0, data=None):
+    I[k] = s.insert_block(D, I[after] if after else None, kind, text, level, data, user="u")
+ins("hA", None, "heading", "PENDAHULUAN", 1, {"numbered": True, "num_fmt": "upperRoman", "num_text": "%1."})
+ins("a1", "hA", "paragraph", "isi bab A")
+ins("hB", "a1", "heading", "METODE", 1, {"numbered": True, "num_fmt": "upperRoman", "num_text": "%1."})
+ins("b1", "hB", "paragraph", "Paragraf pertama metode survei.")
+ins("b2", "b1", "paragraph", "Paragraf kedua tentang lokasi studi.")
+ins("hC", "b2", "heading", "HASIL", 1, {"numbered": True, "num_fmt": "upperRoman", "num_text": "%1."})
+ins("c1", "hC", "paragraph", "isi bab C")
+
+# ---- DS tiruan
+SECRET = "rahasia-uji"
+STUB = {"files": {}, "cmds": [], "paths": [], "cmd_hook": None, "cmd_reply": {"error": 0}}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        STUB["paths"].append(self.path)
+        f = STUB["files"].get(self.path.split("?")[0])
+        if f is None:
+            self.send_response(404); self.end_headers(); return
+        self.send_response(200); self.send_header("Content-Length", str(len(f))); self.end_headers(); self.wfile.write(f)
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        b = json.loads(self.rfile.read(n) or b"{}")
+        pay = ods.jwt_decode(b["token"], SECRET)                    # DS asli juga memverifikasi
+        STUB["cmds"].append(pay)
+        if STUB["cmd_hook"]: STUB["cmd_hook"](pay)
+        out = json.dumps(STUB["cmd_reply"]).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+PORT = srv.server_address[1]
+
+# ---- app
+app = Flask(__name__); app.config.update(SECRET_KEY="x", TESTING=True, BASE_URL="http://t", DATA_DIR=W)
+app.register_blueprint(api.bp); app.register_blueprint(office_api.bp); app.register_blueprint(journal_api.bp)
+class Locks:
+    def holders(self, ids): return {}
+app.extensions["cms_locks"] = Locks()
+USERS = {
+ 1: {"id": 1, "username": "mgr", "active": 1, "is_super": 0, "perms": ["block_edit_all", "outline_manage", "doc_view_all"]},
+ 2: {"id": 2, "username": "pic", "active": 1, "is_super": 0, "perms": ["block_edit_assigned", "doc_view_all"]},
+ 3: {"id": 3, "username": "lain", "active": 1, "is_super": 0, "perms": ["block_edit_assigned", "doc_view_all"]},
+ 4: {"id": 4, "username": "cici", "active": 1, "is_super": 0, "perms": ["block_edit_assigned", "doc_view_all"]},
+}
+PICS = {2, 4}
+auth._load_user = lambda uid: USERS.get(uid)
+auth.store = api.S = journal_api.S = office_api.S = (lambda: s)
+auth.rds = api.R = (lambda: None)
+EV = []
+realtime.publish = lambda r, doc, etype, payload: EV.append(etype) or 1
+api.realtime.publish = realtime.publish
+s.effective_pic = lambda doc_id, bid: ([{"user_id": u, "username": USERS[u]["username"], "scope": "x"} for u in PICS], "x")
+s.log_activity = lambda *a, **k: None
+s.pic_map = lambda doc_id: {}
+def cli(uid):
+    c = app.test_client()
+    if uid:
+        with c.session_transaction() as ss: ss["uid"] = uid
+    return c
+HD = {"X-CMS": "1"}
+mgr, pic, lain, cici, anon = cli(1), cli(2), cli(3), cli(4), cli(0)
+os.environ["CMS_MODULES"] = "office_edit"
+for k in ("CMS_OFFICE_URL", "CMS_OFFICE_INTERNAL", "CMS_OFFICE_APP_URL", "CMS_OFFICE_JWT_SECRET", "CMS_OFFICE_MAX"): os.environ.pop(k, None)
+office_api.WAIT_S = 1.5
+
+def edited_docx(co, mutate):
+    out = os.path.join(W, f"e{time.time_ns()}.docx")
+    om.export_fragment(s, co, out)
+    d = Document(out); mutate(d); d.save(out)
+    return open(out, "rb").read()
+def cb(client, co_id, payload, token=None, sign=True, hdr=True, t=None):
+    t = ods.link_token(co_id, "cb", secret=SECRET) if t is None else t
+    h = dict(HD)
+    body = dict(payload)
+    if sign:
+        jt = ods.jwt_encode({"payload": payload}, SECRET)
+        if hdr: h["Authorization"] = "Bearer " + jt
+        else: body["token"] = ods.jwt_encode(payload, SECRET)
+    return client.post(f"/api/office/callback/{co_id}?t={t}", json=body, headers=h)
+
+print("1. belum dikonfigurasi")
+r = pic.post(f"/api/docs/{D}/checkouts", json={"root_id": I["hB"]}, headers=HD); CO = r.get_json()["checkout"]["id"]
+r = pic.get(f"/api/checkouts/{CO}/office-config"); ok(r.status_code == 503 and r.get_json()["code"] == "office_unconfigured", "config tanpa env -> 503 office_unconfigured")
+ok(pic.get(f"/api/docs/{D}/checkouts").get_json()["office_ready"] is False, "office_ready=false")
+os.environ.update(CMS_OFFICE_URL="http://ds.example", CMS_OFFICE_INTERNAL=f"http://127.0.0.1:{PORT}", CMS_OFFICE_APP_URL="http://app.internal:5000", CMS_OFFICE_JWT_SECRET=SECRET)
+ok(pic.get(f"/api/docs/{D}/checkouts").get_json()["office_ready"] is True, "office_ready=true setelah env diisi")
+
+print("2. office-config")
+r = anon.get(f"/api/checkouts/{CO}/office-config"); ok(r.status_code == 401, "tanpa login 401")
+class NoPic: pass
+PICS.discard(3)
+r = lain.get(f"/api/checkouts/{CO}/office-config"); ok(r.status_code == 403, f"bukan PIC bagian ini 403 ({r.status_code})")
+r = pic.get(f"/api/checkouts/{CO}/office-config"); j = r.get_json()
+ok(r.status_code == 200 and j["docServer"] == "http://ds.example" and j["is_owner"] and j["can_finish"], "pemilik: 200 + docServer")
+conf = j["config"]
+dec = ods.jwt_decode(conf["token"], SECRET)
+ok(dec["document"]["key"] == f"co{CO}-s0" and dec["document"]["key"] == conf["document"]["key"], "config bertanda tangan JWT, key = co<id>-s<sesi>")
+ok(conf["document"]["permissions"]["review"] is False and conf["editorConfig"]["customization"]["comments"] is False, "track-changes & komentar Word dimatikan")
+ok(conf["document"]["url"].startswith("http://app.internal:5000/api/office/file/") and "?t=" in conf["document"]["url"], "URL berkas = alamat internal app + token")
+ok(conf["editorConfig"]["callbackUrl"].startswith("http://app.internal:5000/api/office/callback/"), "callbackUrl internal")
+r = cici.get(f"/api/checkouts/{CO}/office-config"); j2 = r.get_json()
+ok(r.status_code == 200 and not j2["is_owner"] and not j2["can_finish"], "PIC lain boleh membuka (co-editing), tanpa hak selesai")
+ok(s.get_checkout(CO)["seen_at"] is not None, "seen_at terisi")
+os.environ["CMS_OFFICE_MAX"] = "1"
+co_b = s.checkout_section(D, I["hC"], "pic")
+r = pic.get(f"/api/checkouts/{co_b['id']}/office-config"); ok(r.status_code == 503 and r.get_json()["code"] == "office_quota", "kuota penuh -> 503 office_quota")
+s.end_checkout(co_b["id"], "pic"); os.environ.pop("CMS_OFFICE_MAX")
+
+print("3. unduh berkas oleh DS")
+tok = ods.link_token(CO, "file", secret=SECRET)
+r = anon.get(f"/api/office/file/{CO}?t={tok}"); ok(r.status_code == 200 and zipfile.is_zipfile(io.BytesIO(r.data)), "token sah -> .docx tanpa sesi login")
+r = anon.get(f"/api/office/file/{CO}"); ok(r.status_code == 403, "tanpa token 403")
+r = anon.get(f"/api/office/file/{CO}?t={ods.link_token(CO, 'cb', secret=SECRET)}"); ok(r.status_code == 403, "token tujuan lain (cb) ditolak")
+r = anon.get(f"/api/office/file/{CO + 99}?t={ods.link_token(CO + 99, 'file', secret=SECRET)}"); ok(r.status_code in (404,), "check-out tak ada 404")
+r = anon.get(f"/api/office/file/{CO}?t={ods.jwt_encode({'co': CO, 'p': 'file', 'exp': time.time() - 5}, SECRET)}"); ok(r.status_code == 403, "token kedaluwarsa ditolak")
+r = anon.get(f"/api/office/file/{CO}?t={ods.jwt_encode({'co': CO, 'p': 'file', 'exp': time.time() + 99}, 'salah')}"); ok(r.status_code == 403, "token tertanda tangan lain ditolak")
+r = anon.get(f"/api/office/file/{CO}?t={tok}", headers={"Authorization": "Bearer abc.def.ghi"}); ok(r.status_code == 403, "JWT DS tak sah di header ditolak")
+
+print("4. callback")
+co0 = s.get_checkout(CO)
+r = cb(anon, CO, {"status": 1, "key": f"co{CO}-s0"}, sign=False); ok(r.status_code == 403, "tanpa JWT DS 403")
+r = cb(anon, CO, {"status": 1, "key": f"co{CO}-s0"}, t="ngawur"); ok(r.status_code == 403, "token link ngawur 403")
+r = cb(anon, CO, {"status": 1, "key": "co999-s0"}); ok(r.status_code == 403, "key bukan milik check-out 403")
+r = cb(anon, CO, {"status": 1, "key": f"co{CO}-s0"}); ok(r.status_code == 200 and r.get_json()["error"] == 0, "status 1 -> {error:0}")
+r = cb(anon, CO, {"status": 1, "key": f"co{CO}-s0"}, hdr=False); ok(r.status_code == 200, "JWT di body (field token) juga diterima")
+def mod1(d):
+    p = next(p for p in d.paragraphs if p.text.startswith("Paragraf kedua"))
+    for x in p.runs[1:]: x._r.getparent().remove(x._r)
+    p.runs[0].text = "Paragraf kedua tentang lokasi studi di Kabupaten Contoh."
+STUB["files"]["/cache/files/data/r1/output.docx"] = edited_docx(s.get_checkout(CO), mod1)
+before = {k: s.get_block(v)["version"] for k, v in I.items()}
+r = cb(anon, CO, {"status": 6, "key": f"co{CO}-s0", "url": "http://evil.example.com:9/cache/files/data/r1/output.docx?md5=x"})
+ok(r.status_code == 200 and r.get_json()["error"] == 0, "status 6 diterima")
+ok(any(p.startswith("/cache/files/data/r1/output.docx") for p in STUB["paths"]), "SSRF: host pada url diabaikan, diunduh dari DS internal")
+ok(s.get_block(I["b2"])["text"].endswith("Kabupaten Contoh."), "forcesave (6) -> blok diubah")
+ok(s.get_block(I["b1"])["version"] == before["b1"] and s.get_block(I["c1"])["version"] == before["c1"], "blok lain tak disentuh")
+c1 = s.get_checkout(CO)
+ok(c1["status"] == "active" and c1["mrev"] == co0["mrev"] + 1 and c1["rev"] == 0 and not c1["last_error"], "check-out tetap aktif, mrev+1, sesi sama")
+ok("checkout" in EV, "event realtime disiarkan")
+r = cb(anon, CO, {"status": 2, "key": f"co{CO}-s0", "url": "http://x/cache/files/data/r1/output.docx"})
+c2 = s.get_checkout(CO)
+ok(c2["rev"] == 1 and c2["status"] == "active" and c2["mrev"] == c1["mrev"] + 1, "status 2: merge + sesi ditutup (rev+1), kunci tetap")
+ok(ods.doc_key(c2) == f"co{CO}-s1", "key sesi berikutnya berganti")
+r = cb(anon, CO, {"status": 4, "key": f"co{CO}-s1"}); ok(s.get_checkout(CO)["rev"] == 2, "status 4 menutup sesi tanpa merge")
+STUB["files"]["/cache/bad.docx"] = b"bukan docx"
+r = cb(anon, CO, {"status": 2, "key": f"co{CO}-s2", "url": "http://x/cache/bad.docx"})
+c3 = s.get_checkout(CO)
+ok(r.status_code == 200 and c3["last_error"] and "gabung gagal" in c3["last_error"], f"gabung gagal -> galat dicatat, DS tetap dijawab {{error:0}}")
+ok(os.path.isfile(os.path.join(W, "office", "rescue", f"co{CO}-last.docx")), "berkas Office diselamatkan")
+ok(pic.get(f"/api/checkouts/{CO}/rescue").status_code == 200, "pemilik dapat mengunduh cadangan")
+ok(lain.get(f"/api/checkouts/{CO}/rescue").status_code in (403, 404), "orang lain tidak")
+r = cb(anon, CO, {"status": 7, "key": f"co{CO}-s3"}); ok("gagal menyimpan" in s.get_checkout(CO)["last_error"], "status 7 -> galat tercatat")
+
+print("5. konkurensi merge")
+cur = s.get_checkout(CO)
+fp = os.path.join(W, "stale.docx"); open(fp, "wb").write(edited_docx(cur, lambda d: None))
+plan = om.plan_merge(s, cur, fp, os.path.join(W, "mm"))
+om.apply_merge(s, cur, plan, "pic", keep=True, expect_mrev=cur["mrev"])
+try:
+    om.apply_merge(s, cur, plan, "pic", keep=True, expect_mrev=cur["mrev"]); stale = False
+except om.MergeError:
+    stale = True
+ok(stale, "rencana basi (mrev lama) ditolak & dibatalkan")
+
+print("6. simpan & selesai")
+s.co_set_error(CO, None)
+STUB["cmds"].clear()
+r = pic.post(f"/api/checkouts/{CO}/save", headers=HD)
+ok(r.status_code == 200 and STUB["cmds"] and STUB["cmds"][0]["c"] == "forcesave" and STUB["cmds"][0]["key"] == ods.doc_key(s.get_checkout(CO)), "save -> perintah forcesave bertanda tangan ke DS")
+STUB["cmd_reply"] = {"error": 4}
+r = pic.post(f"/api/checkouts/{CO}/save", headers=HD); ok(r.get_json().get("unchanged") is True, "DS error 4 = tak ada perubahan")
+STUB["cmd_reply"] = {"error": 0}
+r = lain.post(f"/api/checkouts/{CO}/save", headers=HD); ok(r.status_code == 403, "bukan PIC tak bisa simpan")
+def hook(pay):                                              # DS tiruan: setelah forcesave -> kirim callback status 6 berisi berkas hasil
+    if pay.get("c") == "forcesave":
+        c = s.get_checkout(CO)
+        STUB["files"]["/cache/fin.docx"] = edited_docx(c, lambda d: next(p for p in d.paragraphs if p.text.startswith("Paragraf pertama")).runs.__getitem__(0).__setattr__("text", "Paragraf pertama metode survei rumah tangga."))
+        threading.Thread(target=lambda: cb(cli(0), CO, {"status": 6, "key": ods.doc_key(c), "url": "http://x/cache/fin.docx"})).start()
+STUB["cmd_hook"] = hook
+STUB["cmds"].clear()
+r = pic.post(f"/api/checkouts/{CO}/finish", json={}, headers=HD)
+ok(r.status_code == 200 and r.get_json()["checkout"]["status"] == "merged", f"finish: forcesave -> merge -> merged ({r.status_code} {r.get_data(as_text=True)[:120]})")
+ok(s.get_block(I["b1"])["text"].endswith("rumah tangga."), "perubahan terakhir ikut tergabung sebelum selesai")
+ok([c["c"] for c in STUB["cmds"]] == ["forcesave", "drop"], "urutan perintah: forcesave lalu drop sesi")
+r = pic.post(f"/api/checkouts/{CO}/finish", json={}, headers=HD); ok(r.status_code == 404, "selesai dua kali 404")
+r = cb(anon, CO, {"status": 2, "key": f"co{CO}-s3", "url": "http://x/cache/fin.docx"}); ok(r.status_code == 200 and r.get_json()["error"] == 0, "callback sesudah selesai diabaikan (error:0)")
+STUB["cmd_hook"] = None
+
+print("7. finish ditolak bila ada galat gabung")
+co2 = s.checkout_section(D, I["hB"], "pic")
+s.co_set_error(co2["id"], "gabung gagal: contoh")
+STUB["cmd_reply"] = {"error": 4}
+r = pic.post(f"/api/checkouts/{co2['id']}/finish", json={}, headers=HD); ok(r.status_code == 409 and r.get_json()["can_force"], "409 + can_force")
+r = pic.post(f"/api/checkouts/{co2['id']}/finish", json={"force": True}, headers=HD); ok(r.status_code == 200 and r.get_json()["checkout"]["status"] == "released", "force -> released")
+
+print("8. ambil alih menjatuhkan sesi DS")
+co3 = s.checkout_section(D, I["hB"], "pic"); STUB["cmds"].clear()
+r = mgr.delete(f"/api/checkouts/{co3['id']}", headers=HD); ok(r.status_code == 200 and any(c["c"] == "drop" for c in STUB["cmds"]), "ambil alih -> perintah drop")
+
+print("9. penyapu")
+co4 = s.checkout_section(D, I["hB"], "pic", ttl_hours=-1)
+s.co_seen(co4["id"], ttl_hours=-1)
+STUB["cmds"].clear(); STUB["cmd_reply"] = {"error": 0}
+done = office_api.sweep(s, wait_s=0.5)
+ok(done == [co4["id"]] and s.get_checkout(co4["id"])["status"] == "expired", "kedaluwarsa -> expired")
+ok([c["c"] for c in STUB["cmds"]] == ["forcesave", "drop"], "penyapu: forcesave + drop dulu")
+ok(s.update_block(I["b2"], "ani", text="bebas lagi", expected_version=s.get_block(I["b2"])["version"]) > 0, "kunci lepas setelah expired")
+
+print(f"\n{N[0]} lulus, {N[1]} gagal")
+sys.exit(1 if N[1] else 0)

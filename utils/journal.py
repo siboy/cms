@@ -182,6 +182,13 @@ def _apply(s, doc_id: int, e: dict, undo: bool, username: str, can_edit=None) ->
         d["at"] = s.restore_version(d["id"], d["old"] if undo else d["new"], username)
         e["data"] = json.dumps(d)
         return "block"
+    if k == "office_merge":                                 # hasil check-out Office digabung (utils/office_merge.apply_merge)
+        ids = [u["id"] for u in d.get("upd", [])] + d.get("ins", []) + d.get("del", [])
+        if not ids:
+            raise ValueError("merge ini tidak mengubah apa pun")
+        _check_edit(can_edit, doc_id, ids[:1])
+        s.office_revert(d, undo, username)
+        return "resync"
     if k == "attr":
         st = s.block_state(d["id"])
         if not st or st["deleted"]:

@@ -584,6 +584,9 @@ def can_edit(doc_id: int, block_id: int) -> bool:
     di level lebih dalam menang atas warisan dari H1/bagian di atasnya, lihat BlockStore.effective_pic);
     selain itu (mis. viewer): tidak pernah."""
     u = g.user
+    from utils import modules as _mods
+    if not _mods.blocks_allowed():                      # CMS_EDIT_BLOCKS=0: mode office-only (editor blok mati)
+        return False
     if has_perm(u, "block_edit_all"):
         return True
     if not has_perm(u, "block_edit_assigned"):

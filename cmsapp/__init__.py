@@ -45,6 +45,9 @@ def create_app(cfg=Config) -> Flask:
     from cmsapp.proj_site_api import bp as psite_bp
     app.register_blueprint(psite_bp)
 
+    from cmsapp.office_api import bp as office_bp
+    app.register_blueprint(office_bp)
+
     from cmsapp.act_api import bp as act_bp
     app.register_blueprint(act_bp)
 
@@ -94,6 +97,20 @@ def create_app(cfg=Config) -> Flask:
     @app.get("/manifest.webmanifest")
     def pwa_manifest():
         return send_from_directory(os.path.join(os.path.dirname(__file__), "ui"), "manifest.webmanifest")
+
+    @app.get("/office/<int:co_id>")
+    def office_page(co_id):
+        """Halaman editor OnlyOffice utk satu check-out. Login & izin dicek oleh /api/checkouts/<id>/office-config.
+        CSP khusus: mengizinkan skrip/iframe/WebSocket ke Document Server (CMS_OFFICE_URL) saja."""
+        ds = (os.environ.get("CMS_OFFICE_URL") or "").rstrip("/")
+        resp = send_from_directory(os.path.join(os.path.dirname(__file__), "ui"), "office.html")
+        resp.headers["Cache-Control"] = "no-cache"
+        wss = ds.replace("https://", "wss://").replace("http://", "ws://")
+        resp.headers["Content-Security-Policy"] = (
+            f"default-src 'self'; script-src 'self' 'unsafe-inline' {ds}; style-src 'self' 'unsafe-inline' {ds}; "
+            f"img-src 'self' data: blob: {ds}; font-src 'self' data: {ds}; connect-src 'self' {ds} {wss}; frame-src {ds}; "
+            f"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+        return resp
 
     @app.get("/howto")
     def howto_page():

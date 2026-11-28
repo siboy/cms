@@ -335,6 +335,7 @@ body.jfab #ed{padding-bottom:84px}
  .rgp .rc .pbar i{background:linear-gradient(90deg,#D8B4F8,#A8E6CF)}
  .rgp .rc small{color:#1F2937;font-weight:700}
 }
+.blk.co{border-left:3px solid #d29922;background:rgba(210,153,34,.07)}.blk .coban{font-size:12px;color:#9a6700;font-weight:600;margin:2px 0}
 </style></head><body>
 <header><b style="display:flex;align-items:center;gap:7px"><img src="/app-icon.svg" style="height:22px;border-radius:5px" alt="">sdrive</b><span id="who"></span><span id="pres" title="online"></span>
 <span id="bnotif" class="badge" hidden style="cursor:pointer" title="Tugas yang menandai saya"></span>
@@ -351,6 +352,8 @@ body.jfab #ed{padding-bottom:84px}
 <script src="/act-ui.js?v=2"></script>
 <script>
 const $=(s,e=document)=>e.querySelector(s), H={'Content-Type':'application/json','X-CMS':'1'};
+let OFC={enabled:false,checkouts:[],me:''};   /* check-out bagian ke Office (GET /docs/<id>/checkouts) */
+async function loadOfc(){try{OFC=await api('GET',`/docs/${doc}/checkouts`)}catch(e){OFC={enabled:false,checkouts:[],me:''}}}
 let cmts={},openCm=new Set(),me=null,doc=null,chapter=null,section=null,es=null,outline=[],locks={},hb=null,shareTok=null;
 const assetUrl=s=>shareTok?`/api/shared/${shareTok}/asset/${s}`:`/api/docs/${doc}/asset/${s}`;
 let MODON=new Set();   /* modul fitur yang aktif untuk tenant/pengguna ini (GET /api/modules); fitur premium TERSEMBUNYI bila tak ada di sini */
@@ -1761,7 +1764,7 @@ async function openDoc(id){doc=id;await loadTools();$('#app').innerHTML='<div id
  $('#side').addEventListener('click',e=>{if(innerWidth<=800&&e.target.closest('a'))$('#side').classList.remove('open')});$('#bexp').hidden=!hasPerm('doc_export');$('#bopt').hidden=!hasPerm('outline_manage');$('#bgal').hidden=view_restricted_client();$('#bshare').hidden=!hasPerm('doc_share');
  await loadOutline();subscribe();journalMount();hb=setInterval(async()=>{for(const b of Object.keys(locks)){try{await api('POST',`/blocks/${b}/lock`)}catch(e){}}
   try{const p=await api('GET',`/docs/${doc}/presence`);$('#pres').textContent='● '+p.count+' online'}catch(e){}},60000)}
-async function loadOutline(){const r=await api('GET',`/docs/${doc}/outline?max_level=4`);outline=r.outline;try{await loadTools()}catch(e){}
+async function loadOutline(){await loadOfc();const r=await api('GET',`/docs/${doc}/outline?max_level=4`);outline=r.outline;try{await loadTools()}catch(e){}
  let chId=null;outline.forEach(h=>{if(h.level===1)chId=h.id;h.chapId=chId==null?h.id:chId});
  $('#side').innerHTML='<a id=back>← Dokumen</a>'+outline.map(h=>{const done=(h.pic||[]).length&&h.pic.every(p=>p.status==='done');
   const picBadge=(h.pic||[]).length?` <span class=badge data-pic="${h.id}" style="background:${done?'#2da44e':'var(--mut)'}${h.pic_direct?'':';opacity:.7'}" title="${h.pic_direct?'':'warisan — '}${h.pic.map(p=>p.username).join(', ')}">${h.pic.length}${done?' ✓':''}</span>`:'';
@@ -1866,6 +1869,35 @@ function blockSnippet(b){
  const t=(b.text||'').replace(/\\n/g,' ').replace(/\\(.)/g,'$1').replace(/[*_+^~]/g,'').replace(/\s+/g,' ').trim();
  if(!t)return '(blok kosong)';
  const first=t.split(/(?<=[.!?])\s/)[0];return first.length>110?first.slice(0,110).trimEnd()+'…':(first.length<t.length?first+' …':first)}
+/* ===== check-out bagian ke Office (kunci rentang + unduh/unggah-balik + merge; OnlyOffice online = Fase 3) ===== */
+function coStart(b){return new Promise(res=>{const m=document.createElement('div');m.className='mask';
+ m.innerHTML=`<div class=dlg><b>✏️ Edit bagian ini di Office?</b>
+  <div style="border-left:4px solid #d29922;padding:8px 10px;background:var(--bg);border-radius:6px;overflow-wrap:anywhere">${esc(blockSnippet(b))}</div>
+  <small style="color:var(--mut)">Seluruh bagian ini (judul + sub-bagian di bawahnya) akan <b>dikunci baca-saja di editor blok</b> selama Anda memegangnya; bagian lain tetap bebas diedit orang lain. Hanya satu mesin yang memegang satu bagian pada satu waktu.<br><b>Format lanjutan Word tidak dipertahankan</b> (hanya tebal, miring, garis-bawah, superskrip/subskrip, tautan, tabel, gambar, daftar).</small>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button type=button id=cx>Batal</button><button type=button id=cok style="font-weight:600">✏️ Check-out bagian ini</button></div></div>`;
+ const done=v=>{m.remove();res(v)};document.body.append(m);m.querySelector('#cx').onclick=()=>done(false);m.onclick=e=>{if(e.target===m)done(false)};
+ m.querySelector('#cok').onclick=async()=>{try{const r=await api('POST',`/docs/${doc}/checkouts`,{root_id:b.id});done(true);await loadOfc();reloadSoon();note(`Bagian di-check-out (${r.blocks} blok)`);
+   const co=OFC.checkouts.find(c=>c.id===r.checkout.id);if(co)coDlg(co)}catch(e){note(e.message,1);done(false)}}})}
+async function coDlg(co){const mine=co.created_by===OFC.me,can=mine||hasPerm('outline_manage');
+ const m=document.createElement('div');m.className='mask';
+ m.innerHTML=`<div class=dlg><b>📂 Bagian di Office: ${esc(co.title||('#'+co.root_id))}</b>
+  <small style="color:var(--mut)">Dipegang <b>${esc(co.created_by)}</b> sejak ${esc(co.created_at)}; berakhir otomatis ${esc(co.expires_at||'-')}.<br>Unduh bagian sebagai .docx, sunting di Word/Office, lalu <b>unggah kembali</b> — perubahan digabung ke blok (blok yang tak diubah tetap utuh beserta komentar & PIC-nya) dan bisa diurungkan dari 🕘 Aktivitas saya. Isi yang tersembunyi/petunjuk template/daftar otomatis/page break tidak ikut diunduh dan tidak berubah.</small>
+  <div id=comsg style="font-size:13px">${co.last_error?`<span style="color:#d1242f">⚠ ${esc(co.last_error)}</span>${can?` <a href="/api/checkouts/${co.id}/rescue">⬇ berkas cadangan</a>`:''}`:''}</div>
+  <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">${OFC.office_ready?`<a href="/office/${co.id}" target="_blank" rel="noopener"><button type=button style="font-weight:600">🌐 Buka di OnlyOffice</button></a>`:''}${can?`<a href="/api/checkouts/${co.id}/download" download><button type=button>⬇ Unduh bagian (.docx)</button></a>`:''}
+  ${mine?`<button type=button id=cup style="font-weight:600">⬆ Unggah hasil…</button>`:''}
+  ${can?`<button type=button id=crel style="color:#d1242f">${mine?'🔓 Lepas tanpa menggabung':'⚠ Ambil alih (batalkan check-out)'}</button>`:''}<button type=button id=cx>Tutup</button></div></div>`;
+ document.body.append(m);m.querySelector('#cx').onclick=()=>m.remove();m.onclick=e=>{if(e.target===m)m.remove()};
+ const msg=t=>{m.querySelector('#comsg').innerHTML=t};
+ const rel=m.querySelector('#crel');if(rel)rel.onclick=async()=>{if(!confirm(mine?'Lepas check-out TANPA menggabung? Perubahan di Office yang belum diunggah tidak masuk ke dokumen.':'Ambil alih? Check-out milik '+co.created_by+' dibatalkan; perubahannya di Office tidak masuk ke dokumen.'))return;
+  try{await api('DELETE',`/checkouts/${co.id}`);m.remove();await loadOfc();reloadSoon();note('Check-out dilepas')}catch(e){note(e.message,1)}};
+ const up=m.querySelector('#cup');if(up)up.onclick=()=>{const f=document.createElement('input');f.type='file';f.accept='.docx';f.onchange=async()=>{
+  const post=async q=>{const fd=new FormData();fd.append('file',f.files[0]);return api('POST',`/checkouts/${co.id}/upload${q}`,fd,true)};
+  try{msg('⏳ Memeriksa berkas…');const pv=await post('?preview=1'),r=pv.report;
+   msg(`<b>Pratinjau gabung:</b> ${r.sama} blok sama · <b>${r.diubah}</b> diubah · <b>${r.baru}</b> baru · <b>${r.dihapus}</b> dihapus${r.pin?` · ${r.pin} blok khusus tak disentuh`:''}${(r.peringatan||[]).map(w=>`<br>⚠ ${esc(w)}`).join('')}
+    <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type=button id=cgo style="font-weight:600">✅ Gabungkan & selesai</button><button type=button id=ckeep>💾 Gabungkan, tetap check-out</button></div>`);
+   const go=async keep=>{try{msg('⏳ Menggabungkan…');const x=await post(keep?'?keep=1':'');m.remove();await loadOfc();reloadSoon();note(`Digabung: ${x.report.diubah} diubah, ${x.report.baru} baru, ${x.report.dihapus} dihapus`)}catch(e){msg(`<span style="color:#d1242f">${esc(e.message)}</span>`)}};
+   m.querySelector('#cgo').onclick=()=>go(false);m.querySelector('#ckeep').onclick=()=>go(true)}
+  catch(e){msg(`<span style="color:#d1242f">${esc(e.message)}</span>`)}};f.click()};}
 function confirmDelete(b){return new Promise(res=>{const m=document.createElement('div');m.className='mask';
  m.innerHTML=`<div class=dlg><b>🗑 Hapus ${esc(KIND_LABEL[b.kind]||'blok')} ini?</b>
   <div style="border-left:4px solid #d1242f;padding:8px 10px;background:var(--bg);border-radius:6px;font-style:italic;overflow-wrap:anywhere">“${esc(blockSnippet(b))}”</div>
@@ -1876,7 +1908,7 @@ function confirmDelete(b){return new Promise(res=>{const m=document.createElemen
 
 /* ===== Aktivitas saya: toast tiap aksi (apa & di mana), panel 25 aksi terakhir, urungkan/ulangi tanpa pindah halaman ===== */
 let jState=null,jTimer=null;
-const jIcon=k=>({move:'↔️',delete:'🗑',insert:'➕',edit:'✏️',attr:'⚙️',info:'💬'}[k]||'•');
+const jIcon=k=>({move:'↔️',delete:'🗑',insert:'➕',edit:'✏️',attr:'⚙️',info:'💬',office_merge:'📂'}[k]||'•');
 const jAge=s=>s<45?'baru saja':s<3600?Math.round(s/60)+' mnt lalu':s<86400?Math.round(s/3600)+' jam lalu':Math.round(s/86400)+' hari lalu';
 let jMo=null;
 function jClamp(b){const x=Math.max(4,Math.min(innerWidth-b.offsetWidth-4,b.offsetLeft)),y=Math.max(4,Math.min(innerHeight-b.offsetHeight-4,b.offsetTop));b.style.left=x+'px';b.style.top=y+'px';b.style.right='auto';b.style.bottom='auto'}
@@ -1931,6 +1963,9 @@ function view(b){const el=document.createElement('div');el.className='blk'+(b.ki
  const AIC={'Pindahkan ke bagian lain':'✥','Edit':'✏️','+ Blok':'➕','+ Gambar':'🖼','+ Tabel':'▦','+ Page break':'📄 Page break','+ Daftar…':'📑 Daftar','Hapus':'🗑'};   // tombol aksi blok = ikon (label di title/aria-label); Page break & Daftar = ikon + teks
  const btn=(t,f)=>{const x=document.createElement('button');x.type='button';x.textContent=AIC[t]||t;if(AIC[t]){x.title=t;x.setAttribute('aria-label',t);x.style.cssText=AIC[t].includes(' ')?'padding:5px 9px;font-size:13px;line-height:1.2':'min-width:38px;padding:5px 9px;font-size:15px;line-height:1'}
   if(t==='Hapus')x.style.color='#d1242f';x.onclick=()=>f().catch(e=>note(e.message,1));a.append(x)};
+ if(b.checkout){el.classList.add('co');const co=OFC.checkouts.find(c=>c.id===b.checkout.id);
+  if(b.kind==='heading'&&co&&co.root_id===b.id){const bn=document.createElement('div');bn.className='coban';bn.textContent=`🔒 Bagian ini sedang diedit di Office oleh ${b.checkout.by} — baca-saja di editor blok`;el.insertBefore(bn,el.querySelector('.meta')?.nextSibling||null);btn('📂 Bagian di Office…',async()=>coDlg(co))}}
+ else if(b.kind==='heading'&&b.level<=(OFC.max_level||2)&&canEdit&&OFC.enabled)btn('✏️ Edit di Office…',async()=>coStart(b));
  if(['heading','caption','table','image'].includes(b.kind)){const done=(b.pic||[]).length&&(b.pic||[]).every(p=>p.status==='done');
   btn('👤 PIC'+((b.pic||[]).length?` ${(b.pic||[]).length}${done?' ✓':''}`:''),async()=>picDlg(doc,b.id,(b.text||b.kind).slice(0,60),()=>refreshBlock(b.id)))}
  if(tl.length&&canEdit)btn(tl.every(t=>t.locked)?'🔒 Hitung / simulasikan (belum dibeli)…':'🧮 Hitung / simulasikan…',async()=>toolDlg(b,tl));
@@ -2253,6 +2288,7 @@ async function patchInsert(d){
 function subscribe(){if(es)es.close();es=new EventSource(`/api/docs/${doc}/events`+(chapter?`?chapter=${chapter}`:''));
  for(const t of ['block','lock','unlock'])es.addEventListener(t,e=>{const d=JSON.parse(e.data);if(d.g&&t==='block')loadOutline();if(d.by!==me.username||t==='block')refreshBlock(d.id)});
  es.addEventListener('comment',e=>{const d=JSON.parse(e.data);refreshBlock(d.id)});
+ es.addEventListener('checkout',async()=>{await loadOfc();reloadSoon()});
  es.addEventListener('pic',e=>{const d=JSON.parse(e.data);loadOutline();if(d.id)refreshBlock(d.id)});
  es.addEventListener('insert',e=>{patchInsert(JSON.parse(e.data)).catch(reloadSoon)});
  es.addEventListener('delete',e=>{const d=JSON.parse(e.data);const el=$(`#ed .blk[data-id="${d.id}"]`);

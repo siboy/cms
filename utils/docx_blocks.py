@@ -66,7 +66,8 @@ def esc(s: str) -> str:
 
 
 class Ctx:
-    def __init__(self, docx_path: str, media_dir: str):
+    def __init__(self, docx_path: str, media_dir: str, fragment: bool = False):
+        self.fragment = fragment      # fragmen bagian (check-out Office): tanpa tebakan cover/front/body, indent paragraf -> ilvl
         self.doc = Document(docx_path)
         self.media_dir = media_dir
         os.makedirs(media_dir, exist_ok=True)
@@ -342,14 +343,29 @@ def parse_paragraph(p, ctx: Ctx) -> list[dict]:
                 data.update({"subtype": cm.group(1).lower(), "orig_label": (cm.group(1) + " " + cm.group(2)).strip()})
                 text = _clean_ws(cm.group(3))
                 level = 0
-        elif num_id:
-            nf, lt = ctx.numfmt.get((num_id, ilvl), ("bullet", "•"))
+        elif num_id or style.startswith(("List Bullet", "List Number")):
+            # daftar dari numPr paragraf ATAU dari style (builder memakai style "List Bullet"/"List Number"; numPr-nya ada di style)
+            if num_id:
+                nf, lt = ctx.numfmt.get((num_id, ilvl), ("bullet", "•"))
+            else:
+                nf = "decimal" if style.startswith("List Number") else "bullet"
             kind = "list_item"
-            data.update({"ordered": nf not in ("bullet", "none"), "ilvl": int(ilvl or 0), "orig_style": style})
+            il = int(ilvl or 0)
+            if ctx.fragment and not il and ppr is not None:      # builder mengindent butir bersarang lewat left_indent (0,63 cm/level)
+                ind = ppr.find(q("w:ind"))
+                left = ind.get(q("w:left")) if ind is not None else None
+                if left and left.lstrip("-").isdigit():
+                    il = max(0, min(3, round(int(left) / 567 / 0.63) - 1))
+            data.update({"ordered": nf not in ("bullet", "none"), "ilvl": il, "orig_style": style})
             level = 0
         else:
             kind = "paragraph"
-            if style not in ("Normal",):
+            cm = CAPTION_RE.match(plain(text)) if style == "Caption" else None      # style Caption standar Word (juga dipakai builder)
+            if cm and cm.group(1):
+                kind = "caption"
+                data.update({"subtype": cm.group(1).lower(), "orig_label": (cm.group(1) + " " + cm.group(2)).strip()})
+                text = _clean_ws(cm.group(3))
+            elif style not in ("Normal",):
                 data["orig_style"] = style
         body = {"kind": kind, "level": level, "style": style, "text": text, "data": data}
         blocks.append(body)
@@ -450,7 +466,7 @@ def parse_container(el, ctx: Ctx, nested: bool = False) -> list[dict]:
 
 
 # ---------------------------------------------------------------- pasca-proses
-def _postprocess(blocks: list[dict], ctx: Ctx) -> list[dict]:
+def _postprocess(blocks: list[dict], ctx: Ctx, fragment: bool = False) -> list[dict]:
     # 1) buang penanda kembar & tetapkan section index
     sec = 0
     cleaned: list[dict] = []
@@ -484,6 +500,17 @@ def _postprocess(blocks: list[dict], ctx: Ctx) -> list[dict]:
                 b["kind"] = "caption"
                 b["data"].update({"subtype": "gambar", "orig_label": (cm.group(1) + " " + cm.group(2)).strip()})
                 b["text"] = esc(_clean_ws(cm.group(3)))
+
+    if fragment:      # fragmen: semua blok = bagian yang sama (part ditetapkan pemanggil), tak ada cover/daftar-otomatis/section
+        blocks = [b for b in blocks if b["kind"] != "section_break"]
+        for n, b in enumerate(blocks, 1):
+            b["part"] = "body"
+            b["seq"] = n
+            b["data"].pop("gap", None)
+            b["data"].pop("section_no", None)
+            if b["kind"] == "image":
+                b["data"]["role"] = "figure"
+        return blocks
 
     # 3) part: cover / front / body / lampiran ; generated ; COVER marker
     first_break = next((i for i, b in enumerate(blocks) if b["kind"] == "section_break"), 0)
@@ -554,11 +581,11 @@ def _footer_text(ctx: Ctx) -> str:
     return seen.most_common(1)[0][0] if seen else ""
 
 
-def extract(docx_path: str, media_dir: str) -> dict:
-    ctx = Ctx(docx_path, media_dir)
+def extract(docx_path: str, media_dir: str, fragment: bool = False) -> dict:
+    ctx = Ctx(docx_path, media_dir, fragment)
     body = ctx.doc.element.body
     raw = parse_container(body, ctx)
-    blocks = _postprocess(raw, ctx)
+    blocks = _postprocess(raw, ctx, fragment)
 
     revs = {"ins": sum(1 for _ in body.iter(q("w:ins"))), "del": sum(1 for _ in body.iter(q("w:del")))}
     core = ctx.doc.core_properties

@@ -877,3 +877,29 @@ DROP PROCEDURE cms_tmp_file_cat;
 
 -- Yang DIPAKAI ULANG (tanpa perubahan): tim -> cms_user_project_roles (title = Pimpro/KTPA/ATPA/TA Fiskim..., anggota eksternal = external_name),
 -- timeline & kurva S -> cms_project_tasks (start/end/progress), PIC -> cms_projects.pic, pemrakarsa -> client + pemrakarsa_contact.
+
+-- check-out bagian (H1/H2 + subtree) ke Office/OnlyOffice: rentang blok terkunci bagi editor blok (docs/rencana-office-hybrid.md).
+-- first_id/last_id = id blok (bukan seq: renumber mengubah seq); base = snapshot [{id,version,kind,level,hash}] saat check-out.
+CREATE TABLE IF NOT EXISTS cms_section_checkout (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    doc_id      INT NOT NULL,
+    root_id     INT NOT NULL,
+    first_id    INT NOT NULL,
+    last_id     INT NOT NULL,
+    level       TINYINT NOT NULL DEFAULT 1,
+    title       VARCHAR(500) DEFAULT NULL,
+    status      VARCHAR(12) NOT NULL DEFAULT 'active',   -- active|released|merged|taken_over|expired
+    created_by  VARCHAR(100) DEFAULT NULL,
+    created_at  VARCHAR(19) DEFAULT NULL,
+    expires_at  VARCHAR(19) DEFAULT NULL,
+    ended_by    VARCHAR(100) DEFAULT NULL,
+    ended_at    VARCHAR(19) DEFAULT NULL,
+    base        LONGTEXT,
+    note        VARCHAR(255) DEFAULT NULL,
+    rev         INT NOT NULL DEFAULT 0,               -- nomor sesi OnlyOffice (document.key); naik tiap sesi ditutup
+    mrev        INT NOT NULL DEFAULT 0,               -- penghitung merge (kendali konkurensi callback/unggah)
+    seen_at     VARCHAR(19) DEFAULT NULL,             -- terakhir editor Office terlihat (heartbeat/callback) -> kuota koneksi DS
+    last_error  VARCHAR(500) DEFAULT NULL,
+    last_merge_at VARCHAR(19) DEFAULT NULL,
+    KEY idx_co_doc (doc_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
