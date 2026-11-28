@@ -41,6 +41,25 @@ def ready() -> bool:
     return bool(c["url"] and c["secret"] and c["app_url"])
 
 
+_HEALTH = {"t": 0.0, "ok": False, "url": ""}
+
+
+def healthy(ttl: float = 20.0, timeout: float = 3.0) -> bool:
+    """DS benar-benar menjawab (GET <internal>/healthcheck == 'true')? Di-cache `ttl` detik supaya tiap muat halaman tak memukul DS.
+    Dipakai UI: tombol Office disembunyikan & office-config menjawab 503 ramah bila DS mati/terputus."""
+    c = cfg()
+    now = time.time()
+    if _HEALTH["url"] == c["internal"] and now - _HEALTH["t"] < ttl:
+        return _HEALTH["ok"]
+    try:
+        with urllib.request.urlopen(c["internal"] + "/healthcheck", timeout=timeout) as r:      # noqa: S310
+            ok = r.read(20).decode().strip().lower() == "true"
+    except Exception:                                                                   # noqa: BLE001
+        ok = False
+    _HEALTH.update(t=now, ok=ok, url=c["internal"])
+    return ok
+
+
 # ------------------------------------------------------------------ JWT HS256
 def _b64(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()

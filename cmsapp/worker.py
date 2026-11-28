@@ -40,6 +40,9 @@ def main():
                     n = office_api.sweep(store)
                     if n:
                         print(f"check-out kedaluwarsa ditutup: {n}", flush=True)
+                    pr = office_api.prune_rescue()
+                    if pr:
+                        print(f"berkas cadangan Office lama dihapus: {pr}", flush=True)
             except Exception as e:                                     # noqa: BLE001
                 print("sweep check-out gagal:", repr(e)[:200], flush=True)
         if time.time() - last_prune > 3600:

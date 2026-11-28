@@ -43,9 +43,18 @@ def _forbidden(e):
 
 
 def office_dir() -> str:
-    d = os.environ.get("CMS_OFFICE_DIR") or os.path.join(current_app.config.get("DATA_DIR") or tempfile.gettempdir(), "office")
-    os.makedirs(os.path.join(d, "rescue"), exist_ok=True)
-    return d
+    """Folder data Office (berkas cadangan gabung gagal): CMS_OFFICE_DIR, atau <DATA_DIR>/office (ikut backup volume /data tenant).
+    Aman dipanggil tanpa konteks Flask (worker)."""
+    base = os.environ.get("CMS_OFFICE_DIR")
+    if not base:
+        try:
+            data = current_app.config.get("DATA_DIR")
+        except RuntimeError:                                  # di luar konteks aplikasi (worker)
+            from cmsapp.config import Config
+            data = getattr(Config, "DATA_DIR", None)
+        base = os.path.join(data or tempfile.gettempdir(), "office")
+    os.makedirs(os.path.join(base, "rescue"), exist_ok=True)
+    return base
 
 
 def _not_ready():
@@ -54,6 +63,9 @@ def _not_ready():
     if not ods.ready():
         return jsonify(error="Document Server belum dikonfigurasi (CMS_OFFICE_URL / CMS_OFFICE_APP_URL / CMS_OFFICE_JWT_SECRET)",
                        code="office_unconfigured"), 503
+    if not ods.healthy():
+        return jsonify(error="Editor Office online sedang tidak tersedia (Document Server tidak menjawab). Coba lagi sebentar lagi, atau "
+                             "gunakan jalur Unduh/Unggah di dialog \"Bagian di Office\".", code="office_down"), 503
     return None
 
 
@@ -349,6 +361,21 @@ def office_change_detail(merge_id):
 
 
 # ------------------------------------------------------------------ penyapu (worker)
+def prune_rescue(max_age_days: int = 30, base: str | None = None) -> int:
+    """Hapus berkas cadangan Office (gabung gagal) yang lebih tua dari `max_age_days` hari. Return jumlah yang dihapus."""
+    d = os.path.join(base or office_dir(), "rescue")
+    n, lim = 0, time.time() - max_age_days * 86400
+    if os.path.isdir(d):
+        for fn in os.listdir(d):
+            p = os.path.join(d, fn)
+            try:
+                if os.path.isfile(p) and os.path.getmtime(p) < lim:
+                    os.remove(p); n += 1
+            except OSError:
+                pass
+    return n
+
+
 def sweep(store, wait_s: float = 15.0) -> list[int]:
     """Check-out yang lewat masa berlaku: coba forcesave+merge dulu (bila DS aktif & editor pernah terbuka), lalu tandai 'expired'.
     Dipanggil periodik oleh cmsapp/worker.py. Return id yang ditutup."""

@@ -393,7 +393,7 @@ def _co_manage(co: dict) -> bool:
 def list_checkouts(doc_id):
     """Status fitur + check-out aktif dokumen (banner & tombol 'Edit di Office' di UI)."""
     from utils import office_ds
-    return jsonify(enabled=mods.office_on(), office_ready=mods.office_on() and office_ds.ready(), max_level=2, me=g.user["username"], checkouts=S().list_checkouts(doc_id),
+    return jsonify(enabled=mods.office_on(), office_ready=mods.office_on() and office_ds.ready() and office_ds.healthy(), max_level=2, me=g.user["username"], checkouts=S().list_checkouts(doc_id),
                    edit_mode=S().get_doc_meta(doc_id).get("edit_mode", "blocks"))
 
 

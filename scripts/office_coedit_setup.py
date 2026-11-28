@@ -46,6 +46,26 @@ with app.app_context():
     if MODE == "cleanup":
         cleanup(s); sys.exit(0)
     cleanup(s)
+    NU = int(os.environ.get("NU", "0"))
+    if NU:                                       # skenario beban: NU bab, NU pengguna (u1..uN), tiap pengguna PIC bab miliknya
+        names = ["zz_uji_mgr"] + [f"zz_uji_u{k}" for k in range(1, NU + 1)]
+        pw = {u: secrets.token_urlsafe(12) for u in names}
+        auth.create_user("zz_uji_mgr", pw["zz_uji_mgr"], "ZZ uji mgr", "admin")
+        for u in names[1:]:
+            auth.create_user(u, pw[u], "ZZ " + u, "editor")
+        with s._tx() as c:
+            uid = {r["username"]: r["id"] for r in s._all(c, "SELECT id, username FROM cms_users WHERE username LIKE 'zz\\_uji\\_%'")}
+        doc = s.create_document_from_outline("ZZ uji coedit beban", [{"l": 1, "t": f"BAB {k}"} for k in range(1, NU + 1)], user="zz_uji_mgr")
+        bl = {b["text"]: b["id"] for b in s.list_blocks(doc)}
+        chapters = []
+        for k in range(1, NU + 1):
+            h = bl[f"BAB {k}"]; prev = h; ps = []
+            for j in range(1, 4):
+                prev = s.insert_block(doc, prev, "paragraph", f"Bab {k} paragraf {j} awal", user="zz_uji_mgr"); ps.append(prev)
+            auth.assign(doc, uid[f"zz_uji_u{k}"], f"heading:{h}")
+            chapters.append({"user": f"zz_uji_u{k}", "h": h, "p": ps})
+        print(json.dumps({"doc": doc, "chapters": chapters, "pw": pw, "uid": uid}))
+        sys.exit(0)
     pw = {u: secrets.token_urlsafe(12) for u in NAMES}
     auth.create_user("zz_uji_mgr", pw["zz_uji_mgr"], "ZZ uji mgr", "admin")
     for u in NAMES[1:]:

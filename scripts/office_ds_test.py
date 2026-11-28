@@ -33,7 +33,7 @@ ins("c1", "hC", "paragraph", "isi bab C")
 
 # ---- DS tiruan
 SECRET = "rahasia-uji"
-STUB = {"files": {}, "cmds": [], "paths": [], "cmd_hook": None, "cmd_reply": {"error": 0}}
+STUB = {"files": {"/healthcheck": b"true"}, "cmds": [], "paths": [], "cmd_hook": None, "cmd_reply": {"error": 0}}
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -339,6 +339,30 @@ ok("".join(x["s"] for x in u["diff"] if x["t"] in ("eq", "ins")) == u["new"] and
 r = anon.get(f"/api/office-changes/{mid}"); ok(r.status_code == 401, "tanpa login 401")
 r = mgr.get(f"/api/office-changes/999999"); ok(r.status_code == 404, "id tak ada 404")
 s.end_checkout(co6["id"], "pic")
+
+print("13. kesehatan DS + pesan ramah bila DS mati + pembersihan berkas cadangan")
+ods._HEALTH["t"] = 0
+co7 = s.checkout_section(D, I["hB"], "pic")
+ok(pic.get(f"/api/docs/{D}/checkouts").get_json()["office_ready"] is True, "DS sehat -> office_ready true")
+STUB["files"].pop("/healthcheck"); ods._HEALTH["t"] = 0
+ok(ods.healthy() is False, "healthcheck 404 -> healthy() false")
+j = pic.get(f"/api/docs/{D}/checkouts").get_json()
+ok(j["office_ready"] is False and j["enabled"] is True, "DS mati: tombol Office online disembunyikan (office_ready false), fitur tetap enabled (jalur unduh/unggah)")
+r = pic.get(f"/api/checkouts/{co7['id']}/office-config")
+ok(r.status_code == 503 and r.get_json()["code"] == "office_down" and "Unduh" in r.get_json()["error"], "office-config: 503 office_down + saran jalur unduh/unggah")
+STUB["files"]["/healthcheck"] = b"true"; ods._HEALTH["t"] = 0
+ok(ods.healthy() is True, "DS pulih -> healthy() true lagi")
+ods._HEALTH["t"] = time.time(); STUB["files"].pop("/healthcheck")
+ok(ods.healthy() is True, "hasil di-cache (tak memukul DS tiap muat halaman)")
+STUB["files"]["/healthcheck"] = b"true"; ods._HEALTH["t"] = 0
+s.end_checkout(co7["id"], "pic")
+rd = os.path.join(W, "office", "rescue")
+os.makedirs(rd, exist_ok=True)
+for n, age in (("co9-lama.docx", 45), ("co9-baru.docx", 2)):
+    pth = os.path.join(rd, n); open(pth, "w").write("x"); tt = time.time() - age * 86400; os.utime(pth, (tt, tt))
+with app.app_context():
+    nrm = office_api.prune_rescue(30)
+ok(nrm >= 1 and not os.path.exists(os.path.join(rd, "co9-lama.docx")) and os.path.exists(os.path.join(rd, "co9-baru.docx")), "berkas cadangan > 30 hari dihapus, yang baru tetap")
 
 print(f"\n{N[0]} lulus, {N[1]} gagal")
 sys.exit(1 if N[1] else 0)
