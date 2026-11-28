@@ -116,7 +116,11 @@ async def scen_load(br):
     ready = [(c, p) for c, o in zip(S["chapters"], opened) if not isinstance(o, Exception) and o[1] for p in [o[0]]]
     await asyncio.sleep(3)
     print(f"== {len(ready)} penyunting mengetik bersamaan di bab masing-masing {time.strftime('%H:%M:%S')}", flush=True)
-    await asyncio.gather(*[type_in(p, 1, f" zU{c['user'].split('u')[-1]}x") for c, p in ready], return_exceptions=True)
+    tr = await asyncio.gather(*[type_in(p, 1, f" zU{c['user'].split('u')[-1]}x") for c, p in ready], return_exceptions=True)
+    print("   galat saat mengetik:", [(c["user"], repr(r)[:90]) for (c, _), r in zip(ready, tr) if isinstance(r, Exception)] or "tidak ada", flush=True)
+    for k in (0, len(ready) - 1):
+        try: await ready[k][1].screenshot(path=f"{D}/out/load_{k + 1}.png")
+        except Exception as e: print("   tangkapan gagal", e)
     t1 = time.time(); got = set()
     while time.time() - t1 < 100 and len(got) < len(ready):          # simpan otomatis 30 dtk
         bl = await blocks(mgr)

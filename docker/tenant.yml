@@ -110,7 +110,9 @@ services:
       mysql: {condition: service_healthy}
       redis: {condition: service_healthy}
     mem_limit: ${APP_MEM:-2g}                       # diatur dari control panel (cmspanel) via .env
-    networks: [net]
+    networks:
+      net:
+        ipv4_address: ${TENANT_APP_IP}      # IP tetap (DS OnlyOffice menyimpan cache DNS 5 menit; lihat scripts/office-ds.sh)
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8879/health',timeout=3)\""]
       interval: 15s

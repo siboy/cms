@@ -5,6 +5,7 @@
 #   office-ds.sh attach <slug> [N]  sambungkan tenant: DS masuk ke jaringan tenant, .env tenant diisi, app+worker dibuat ulang;
 #                                   N = batas editor Office bersamaan tenant itu (bawaan 4; kuota CE ±20 dibagi SELURUH tenant)
 #   office-ds.sh detach <slug>      lepas tenant (jaringan + env)
+#   office-ds.sh rotate-secret      rahasia JWT baru: DS dibuat ulang + semua tenant tersambung diperbarui (env, app+worker)
 #   office-ds.sh status             kesehatan DS, RAM, tenant tersambung
 # Env opsional: BASE (/root/cms-tenants) OFFICE_PUBLIC_URL (https://office.sdrive.team) OFFICE_PORT (8894) OFFICE_MEM (3g) OFFICE_IMAGE
 # CATATAN: `attach` membuat ulang app+worker tenant dgn CMS_IMAGE yang berlaku -> tenant memakai image saat itu. Modul `office_edit`
@@ -62,6 +63,27 @@ cmd_up() {
   wait_health && echo "[OK] DS sehat di 127.0.0.1:$PORT -> $URL (rute tunnel Cloudflare harus menunjuk ke http://localhost:$PORT)"
 }
 
+ensure_static_ip() {   # IP TETAP utk container app tenant: DS menyimpan cache DNS 5 menit (dnscache.ttl=300); tanpa IP tetap, setelah app dibuat
+  # ulang (deploy/ganti env) DS menuju IP LAMA -> berkas tak terunduh, callback ditolak (ECONNREFUSED) sampai cache kedaluwarsa.
+  local slug="$1" d="$BASE/$1" sub oct
+  sub=$(grep '^TENANT_SUBNET=' "$d/.env" | cut -d= -f2-); oct=$(echo "$sub" | sed -E 's#^([0-9]+\.[0-9]+\.[0-9]+)\.0/[0-9]+$#\1#')
+  [ -n "$oct" ] && [ "$oct" != "$sub" ] || { echo "TENANT_SUBNET tak dikenali ($sub): IP tetap dilewati" >&2; return 0; }
+  set_env "$d/.env" TENANT_APP_IP "$oct.200"
+  python3 - "$d/compose.yml" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+if "ipv4_address: ${TENANT_APP_IP" in s:
+    sys.exit(0)
+a = s.index("\n  app:"); b = s.index("\n  worker:")
+blk = s[a:b]
+new = re.sub(r"\n    networks: \[net\]", "\n    networks:\n      net:\n        ipv4_address: ${TENANT_APP_IP}      # IP tetap (lihat scripts/office-ds.sh): cache DNS DS 5 menit", blk, count=1)
+if new == blk:
+    sys.exit("compose.yml: blok app/networks tak dikenali")
+open(p + ".bak-ip", "w").write(s); open(p, "w").write(s[:a] + new + s[b:])
+print("[OK] compose.yml: app memakai IP tetap")
+PY
+}
+
 cmd_attach() {
   local slug="${1:?slug tenant}" max="${2:-4}" d="$BASE/${1}"
   [ -f "$d/.env" ] && [ -f "$d/compose.yml" ] || { echo "tenant $slug tidak ditemukan di $BASE" >&2; exit 1; }
@@ -75,6 +97,7 @@ cmd_attach() {
     docker network connect --alias onlyoffice "$net" "$NAME"; echo "[OK] $NAME masuk $net (alias onlyoffice)"
   fi
   cp -p "$d/.env" "$d/.env.bak-office-$(date +%Y%m%d-%H%M%S)"
+  ensure_static_ip "$slug"
   for k in CMS_OFFICE_URL CMS_OFFICE_INTERNAL CMS_OFFICE_JWT_SECRET; do
     set_env "$d/.env" "$k" "$(grep "^$k=" "$ENVF" | cut -d= -f2-)"
   done
@@ -98,7 +121,20 @@ cmd_status() {
   echo "tenant tersambung:"; docker inspect "$NAME" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' | tr ' ' '\n' | grep '^cms-.*_net$' | sed 's/^cms-//; s/_net$//; s/^/  - /'
 }
 
+cmd_rotate() {
+  [ -f "$ENVF" ] || { echo "belum ada $ENVF" >&2; exit 1; }
+  umask 077
+  cp -p "$ENVF" "$ENVF.bak-$(date +%Y%m%d-%H%M%S)"
+  set_env "$ENVF" CMS_OFFICE_JWT_SECRET "$(head -c 24 /dev/urandom | base64 | tr -d '=+/')"
+  local nets t
+  nets=$(docker inspect "$NAME" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null | tr ' ' '\n' | grep '^cms-.*_net$' | sed 's/^cms-//; s/_net$//' || true)
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  cmd_up
+  for t in $nets; do cmd_attach "$t" "$(grep '^CMS_OFFICE_MAX=' "$BASE/$t/.env" | cut -d= -f2- || echo 4)"; done
+  echo "[OK] rahasia JWT diganti; tenant diperbarui: ${nets:-tidak ada}"
+}
+
 case "${1:-}" in
-  up) cmd_up;; attach) shift; cmd_attach "$@";; detach) shift; cmd_detach "$@";; status) cmd_status;;
+  up) cmd_up;; rotate-secret) cmd_rotate;; attach) shift; cmd_attach "$@";; detach) shift; cmd_detach "$@";; status) cmd_status;;
   *) sed -n 2,12p "$0"; exit 1;;
 esac

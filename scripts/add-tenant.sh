@@ -50,6 +50,7 @@ if [ ! -f "$DEST/.env" ]; then
     echo "TENANT_MYSQL_PORT=$((PORT + 1000))"      # 8901 -> 9901, dst.
     echo "TENANT_REDIS_PORT=$((PORT + 2000))"      # 8901 -> 10901
     echo "TENANT_SUBNET=$SUBNET"
+    echo "TENANT_APP_IP=172.29.$OCT.200"          # IP tetap container app (cache DNS DS OnlyOffice 5 menit)
     echo "CMS_IMAGE=$IMAGE"
     echo "CMS_BASE_URL=https://$DOMAIN"
     echo "CMS_COOKIE_SECURE=1"
