@@ -133,8 +133,14 @@ def confirm_registration():
     _throttle(f"confirm:{_ip()}", 30, 900)
     try:
         u = acc.confirm(S(), request.args.get("token", ""))
-        msg = (f"<h3>Akun aktif ✅</h3><p>Halo {escape(u['name'])}, akun Anda sudah aktif. Silakan masuk dengan email atau username <b>{escape(u['username'])}</b>.</p>"
-               if u else "<h3>Tautan tidak valid</h3><p>Tautan konfirmasi tidak dikenal atau sudah dipakai.</p>")
+        if u and u.get("already"):
+            msg = (f"<h3>Email sudah terkonfirmasi ✅</h3><p>Halo {escape(u['name'])}, tautan ini sudah dipakai dan akun Anda sudah terdaftar. "
+                   f"Silakan masuk dengan email atau username <b>{escape(u['username'])}</b>.</p>")
+        elif u:
+            msg = f"<h3>Akun aktif ✅</h3><p>Halo {escape(u['name'])}, akun Anda sudah aktif. Silakan masuk dengan email atau username <b>{escape(u['username'])}</b>.</p>"
+        else:
+            msg = ("<h3>Tautan tidak dikenal</h3><p>Tautan konfirmasi ini tidak dikenal. Jika Anda sudah pernah mengkonfirmasi, silakan masuk. "
+                   "Jika belum, daftar ulang dengan email yang sama untuk mendapat tautan baru.</p>")
     except ValueError as e:
         msg = f"<h3>Gagal</h3><p>{escape(str(e))}</p>"
     return ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"

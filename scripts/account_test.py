@@ -177,11 +177,17 @@ def main():
     check(reg().status_code == 201 and len(SENT) == 2, "daftar ulang email yang belum dikonfirmasi diizinkan (token baru)")
     tokA2 = SENT[1][2].split("token=")[1].split('"')[0]
     check(tokA2 != tokA, "token baru berbeda")
-    check("tidak valid" in anon.get(f"/api/auth/confirm-registration?token={tokA}").get_data(as_text=True), "token lama tak berlaku lagi")
+    check("tidak dikenal" in anon.get(f"/api/auth/confirm-registration?token={tokA}").get_data(as_text=True), "token lama tak berlaku lagi")
     check(reg(email="lain@example.com").status_code == 400, "nomor HP kembar ditolak")
     out = anon.get(f"/api/auth/confirm-registration?token={tokA2}").get_data(as_text=True)
     check("Akun aktif" in out, "konfirmasi email mengaktifkan akun")
-    check("tidak valid" in anon.get(f"/api/auth/confirm-registration?token={tokA2}").get_data(as_text=True), "token sekali pakai")
+    again = anon.get(f"/api/auth/confirm-registration?token={tokA2}").get_data(as_text=True)
+    check("sudah terkonfirmasi" in again and "tidak dikenal" not in again, "tautan diklik ulang (pratinjau/dua permintaan) -> 'sudah terkonfirmasi', bukan error")
+    # pemakaian ulang TIDAK boleh mengaktifkan kembali akun yang dinonaktifkan
+    Q(st, "UPDATE cms_users SET active=0 WHERE email=?", ("andi@example.com",))
+    anon.get(f"/api/auth/confirm-registration?token={tokA2}")
+    check(Q1(st, "SELECT active FROM cms_users WHERE email=?", ("andi@example.com",))["active"] == 0, "tautan lama tak bisa mengaktifkan kembali akun yang dinonaktifkan")
+    Q(st, "UPDATE cms_users SET active=1 WHERE email=?", ("andi@example.com",))
     check(reg().status_code == 400, "email yang sudah aktif tidak bisa didaftarkan lagi")
     for ident in ("andi", "Andi@Example.com"):
         r = anon.post("/api/login", json={"username": ident, "password": "rahasia123"}, headers=H)

@@ -213,21 +213,26 @@ def register(s, d: dict) -> dict:
 
 
 def confirm(s, token: str) -> dict | None:
-    """Konfirmasi email pendaftaran mandiri -> akun aktif. Return {id, username, name} atau None bila token bukan milik pendaftaran mandiri
-    (biarkan verifikasi email biasa yang menangani). ValueError bila kedaluwarsa."""
+    """Konfirmasi email pendaftaran mandiri -> akun aktif. Return {id, username, name, already} atau None bila token bukan milik
+    pendaftaran mandiri (biarkan verifikasi email biasa yang menangani). ValueError bila kedaluwarsa.
+    IDEMPOTEN: tautan yang diklik dua kali (pratinjau/ulang permintaan Gmail->Chrome, pemindai email) tidak lagi menampilkan 'tidak valid':
+    token tetap tersimpan setelah dipakai, dan pemakaian ulang pada akun yang SUDAH terkonfirmasi hanya melapor already=True --
+    TIDAK mengubah active (akun yang dinonaktifkan/diblok tak bisa diaktifkan lagi lewat tautan lama)."""
     ensure(s)
     token = str(token or "")
     if not token:
         return None
     with s._tx() as c:
-        row = s._one(c, "SELECT id, username, name, reg_token_at FROM cms_users WHERE verify_token=? AND reg_source=?", (token, MANDIRI))
+        row = s._one(c, "SELECT id, username, name, reg_token_at, email_verified_at FROM cms_users WHERE verify_token=? AND reg_source=?", (token, MANDIRI))
         if not row:
             return None
+        if row["email_verified_at"]:                                   # sudah dikonfirmasi sebelumnya -> pemakaian ulang, tanpa efek samping
+            return {"id": row["id"], "username": row["username"], "name": row["name"], "already": True}
         if row["reg_token_at"] and datetime.strptime(str(row["reg_token_at"])[:19], "%Y-%m-%d %H:%M:%S") + timedelta(hours=CONFIRM_TTL_H) < now():
             raise ValueError(f"tautan konfirmasi sudah kedaluwarsa (berlaku {CONFIRM_TTL_H} jam). Daftar ulang dengan email yang sama untuk mendapat tautan baru")
-        s._x(c, "UPDATE cms_users SET active=1, email_verified_at=?, verify_token=NULL, reg_token_at=NULL WHERE id=?", (_s(now()), row["id"]))
+        s._x(c, "UPDATE cms_users SET active=1, email_verified_at=? WHERE id=?", (_s(now()), row["id"]))   # token sengaja TIDAK dihapus (lihat docstring)
     claim_invites(s, row["id"])                           # undangan proyek yang menunggu email ini -> otomatis bergabung
-    return {"id": row["id"], "username": row["username"], "name": row["name"]}
+    return {"id": row["id"], "username": row["username"], "name": row["name"], "already": False}
 
 
 # ------------------------------------------------------------------------------------------- undangan proyek (jalur 1)
