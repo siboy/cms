@@ -173,6 +173,14 @@ def office_callback(co_id):
     except KeyError:
         return jsonify(error=0)
     status = int(p.get("status") or 0)
+    try:                                                # METADATA callback utk menyelidiki atribusi per penyunting (tanpa url/token)
+        h = p.get("history") or {}
+        chg = h.get("changes") or []
+        current_app.logger.warning("[office-cb] co=%s status=%s users=%s actions=%s forcesavetype=%s lastsave=%s history_keys=%s n_changes=%s change_users=%s",
+                                   co_id, status, p.get("users"), p.get("actions"), p.get("forcesavetype"), p.get("lastsave"), sorted(h.keys()),
+                                   len(chg), sorted({(c.get("user") or {}).get("name", "?") for c in chg}))
+    except Exception as e:                              # noqa: BLE001
+        current_app.logger.warning("[office-cb] gagal membaca metadata: %r", e)
     if not str(p.get("key", "")).startswith(ods.key_stem(co_id)):                 # kunci bukan milik check-out ini
         return jsonify(error=1, message="key tak cocok"), 403
     if co["status"] != "active":
