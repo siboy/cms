@@ -118,15 +118,32 @@ def _merge_bytes(co: dict, data: bytes, keep: bool = True) -> dict:
     path = os.path.join(wd, "hasil.docx")
     with open(path, "wb") as f:
         f.write(data)
-    try:
-        plan = om.plan_merge(S(), co, path, os.path.join(wd, "media"))
-        res = om.apply_merge(S(), co, plan, co["created_by"], keep=keep, expect_mrev=co["mrev"])
-    except Exception as e:                                                   # noqa: BLE001
+    # Callback DS bisa tiba hampir bersamaan (mis. forcesave lalu sesi ditutup): yang kedua membaca BASE yang sudah diganti
+    # penggabungan pertama -> dulu gagal & hanya tersisa di berkas cadangan. Kini BASE disegarkan dan direncanakan ulang
+    # (snapshot DS selalu lengkap, jadi selisihnya terhadap BASE baru tetap benar); menyerah setelah beberapa kali.
+    last = None
+    for attempt in range(5):
+        try:
+            cur = S().get_checkout(co["id"])
+            if cur["status"] != "active":
+                return {"sama": 0, "diubah": 0, "baru": 0, "dihapus": 0, "pin": 0, "peringatan": ["check-out sudah selesai"]}
+            plan = om.plan_merge(S(), cur, path, os.path.join(wd, f"media{attempt}"))
+            res = om.apply_merge(S(), cur, plan, cur["created_by"], keep=keep, expect_mrev=cur["mrev"])
+            last = None
+            break
+        except om.MergeError as e:                                           # konflik BASE/mrev -> coba lagi dgn BASE segar
+            last = e
+            time.sleep(0.2 * (attempt + 1))
+        except Exception as e:                                               # noqa: BLE001
+            last = e
+            break
+    if last is not None:
+        e = last
         keep_path = os.path.join(office_dir(), "rescue", f"co{co['id']}-last.docx")
         with open(keep_path, "wb") as f:
             f.write(data)
         S().co_set_error(co["id"], f"gabung gagal: {e}"[:480] + " (berkas Office diselamatkan, bisa diunduh)")
-        raise
+        raise last
     rp = plan["report"]
     if res["upd"] or res["ins"] or res["del"]:
         uid = S().user_id_by_name(co["created_by"])

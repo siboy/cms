@@ -240,5 +240,38 @@ ok(done == [co4["id"]] and s.get_checkout(co4["id"])["status"] == "expired", "ke
 ok([c["c"] for c in STUB["cmds"]] == ["forcesave", "drop"], "penyapu: forcesave + drop dulu")
 ok(s.update_block(I["b2"], "ani", text="bebas lagi", expected_version=s.get_block(I["b2"])["version"]) > 0, "kunci lepas setelah expired")
 
+print("10. callback bersamaan (forcesave + sesi ditutup tiba hampir bersamaan)")
+import concurrent.futures as cf
+co5 = s.checkout_section(D, I["hB"], "pic")
+KEY = ods.doc_key(co5)
+def snap(texts):
+    def mut(d):
+        ps = [p for p in d.paragraphs if p.style.name != "Heading 1" and p.text.strip()]
+        for p, t in zip(ps, texts):
+            if t is None: continue
+            for x in p.runs[1:]: x._r.getparent().remove(x._r)
+            p.runs[0].text = t
+    return edited_docx(s.get_checkout(co5["id"]), mut)
+P1 = s.get_block(I["b1"])["text"]; P2 = s.get_block(I["b2"])["text"]
+STUB["files"]["/cache/same.docx"] = snap([P1 + " zS", None])
+def post(url, status=6):
+    return cb(cli(0), co5["id"], {"status": status, "key": KEY, "url": "http://x" + url}).get_json()
+with cf.ThreadPoolExecutor(5) as ex:
+    rs = list(ex.map(lambda _: post("/cache/same.docx"), range(5)))
+c5 = s.get_checkout(co5["id"])
+ok(all(r["error"] == 0 for r in rs) and not c5["last_error"], f"5 callback identik bersamaan: semua sukses, tanpa galat gabung ({c5['last_error']})")
+ok(s.get_block(I["b1"])["text"] == P1 + " zS", "isi akhir = snapshot (tak ada teks hilang/ganda)")
+STUB["files"]["/cache/a.docx"] = snap([P1 + " zS zA", None])
+STUB["files"]["/cache/b.docx"] = snap([P1 + " zS zA", P2 + " zB"])
+def slow(url, st, delay):
+    time.sleep(delay); return post(url, st)
+with cf.ThreadPoolExecutor(2) as ex:
+    f1 = ex.submit(slow, "/cache/a.docx", 6, 0.0); f2 = ex.submit(slow, "/cache/b.docx", 2, 0.05)
+    r1, r2 = f1.result(), f2.result()
+c5 = s.get_checkout(co5["id"])
+ok(r1["error"] == 0 and r2["error"] == 0 and not c5["last_error"], f"forcesave + close bersamaan: tanpa galat ({c5['last_error']})")
+ok(s.get_block(I["b1"])["text"].endswith("zS zA") and s.get_block(I["b2"])["text"].endswith("zB"), "snapshot terakhir (lengkap) menang; kedua edit ada")
+s.end_checkout(co5["id"], "pic")
+
 print(f"\n{N[0]} lulus, {N[1]} gagal")
 sys.exit(1 if N[1] else 0)
