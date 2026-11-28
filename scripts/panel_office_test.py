@@ -20,12 +20,15 @@ panel.sh = fake_sh
 for slug, extra in (("uji", "CMS_MODULES=office_edit\nCMS_OFFICE_JWT_SECRET=rahasia\nCMS_OFFICE_MAX=6\nCMS_OFFICE_URL=https://office.example\n"), ("dua", "CMS_MODULES=none\n")):
     os.makedirs(os.path.join(td, slug)); open(os.path.join(td, slug, ".env"), "w").write(f"TENANT={slug}\nTENANT_PORT=8999\n{extra}")
     open(os.path.join(td, slug, "compose.yml"), "w").write("services: {}\n")
+for shared in ("_hub", "_shared"):                     # folder bersama di BASE bukan tenant (bug nyata di server: 400 slug tidak valid)
+    os.makedirs(os.path.join(td, shared)); open(os.path.join(td, shared, ".env"), "w").write("X=1\n")
 cl = panel.app.test_client(); H = {"X-PANEL": "1"}
 ok(cl.get("/api/office").status_code == 401, "butuh login")
 with cl.session_transaction() as s: s["ok"] = True
 j = cl.get("/api/office").get_json()
 byslug = {t["slug"]: t for t in j["tenants"]}
 ok(j["ds"] == {"exists": True, "status": "running"}, "status DS terbaca")
+ok(sorted(byslug) == ["dua", "uji"], f"folder _hub/_shared bukan tenant ({sorted(byslug)})")
 ok(byslug["uji"]["attached"] is True and byslug["uji"]["max"] == "6" and byslug["uji"]["module"] is True, "tenant uji: tersambung, batas 6, modul aktif")
 ok(byslug["dua"]["attached"] is False and byslug["dua"]["module"] is False, "tenant dua: belum tersambung, modul terkunci")
 state["exists"] = False

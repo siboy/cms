@@ -466,6 +466,8 @@ def office_state() -> dict:
         ds.update(status=st, nets=set(nets.split()))
     rows = []
     for slug in tenant_slugs():
+        if not SLUG_RE.match(slug):                      # folder bersama (_hub, _shared) bukan tenant
+            continue
         env = read_env(os.path.join(tenant_dir(slug), ".env"))
         rows.append({"slug": slug, "attached": f"cms-{slug}_net" in ds["nets"] and bool(env.get("CMS_OFFICE_JWT_SECRET")),
                      "max": env.get("CMS_OFFICE_MAX") or "", "url": env.get("CMS_OFFICE_URL") or "",
