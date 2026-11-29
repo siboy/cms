@@ -79,7 +79,7 @@ Yang dilakukan: (1) cadangan `_shared/office.env.bak-<waktu>`; (2) rahasia acak 
 |---|---|
 | Editor kosong / "File tidak bisa diakses" | `docker logs office-shared`/`docservice/out.log`: `ECONNREFUSED <ip>` = IP app berubah (butuh `TENANT_APP_IP`, lalu `docker restart office-shared`); `403` pada `/api/office/file` = token/JWT salah |
 | Ketikan tak masuk dokumen | `last_error` di dialog "Bagian di Office"; berkas cadangan (`/checkouts/<id>/rescue`); log app `office callback merge` |
-| 503 `office_quota` | terlalu banyak editor terbuka (>`CMS_OFFICE_MAX` tenant); tunggu/ naikkan batas (total ≤ ±20) |
+| 503 `office_quota` | terlalu banyak ORANG membuka editor (>`CMS_OFFICE_MAX` per tenant; dihitung dari daftar `users` callback DS + yang baru membuka); tunggu/ naikkan batas (total ≤ ±20) |
 | 503 `office_unconfigured` | env DS tenant belum diisi -> `office-ds.sh attach` |
 | 503 `office_down` | `office-ds.sh status`; `docker restart office-shared` |
 | Tombol Edit di Office tak muncul | modul `office_edit` terkunci? bukan PIC bagian itu? heading H3+? DS mati? |

@@ -87,11 +87,12 @@ def office_config(co_id):
     if not _editor_ok(co):
         abort(403, description="Anda tidak ditugaskan pada bagian ini")
     c = ods.cfg()
-    seen = co.get("seen_at")
-    if S().co_open_count(exclude_id=co_id) >= c["max"] and not seen:
-        return jsonify(error=f"Kuota editor Office penuh ({c['max']} bagian terbuka bersamaan). Coba lagi sebentar lagi, "
+    people, _ids = S().co_open_people(exclude_id=0)
+    mine = {x for x in (co.get("editors") or "").split(",") if x}
+    if people >= c["max"] and str(g.user["id"]) not in mine:
+        return jsonify(error=f"Kuota editor Office penuh ({c['max']} orang membuka editor bersamaan). Coba lagi sebentar lagi, "
                              f"atau gunakan jalur unduh-unggah.", code="office_quota"), 503
-    S().co_seen(co_id)
+    S().co_seen(co_id, user=g.user["id"])
     cur = S().get_checkout(co_id)
     f_url = f"{c['app_url']}/api/office/file/{co_id}?t={ods.link_token(co_id, 'file')}"
     cb_url = f"{c['app_url']}/api/office/callback/{co_id}?t={ods.link_token(co_id, 'cb', ttl=86400)}"
@@ -217,8 +218,9 @@ def office_callback(co_id):
     if co["status"] != "active":
         current_app.logger.warning("office callback status %s utk check-out %s yang sudah %s — diabaikan", status, co_id, co["status"])
         return jsonify(error=0)
-    if status == 1:                                                           # sedang diedit
-        S().co_seen(co_id)
+    if status == 1:                                                           # sedang diedit; `users` = id penyunting yang terhubung
+        us = p.get("users")
+        S().co_seen(co_id, users=us if isinstance(us, list) else None)
     elif status in (2, 6):                                                    # 2 = semua penyunting menutup; 6 = forcesave
         try:
             _merge_bytes(co, ods.download(p["url"]), keep=True, chg=(p.get("history") or {}).get("changes"))

@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS cms_section_checkout (
     status TEXT NOT NULL DEFAULT 'active', created_by TEXT, created_at TEXT, expires_at TEXT,
     ended_by TEXT, ended_at TEXT, base TEXT, note TEXT,
     rev INTEGER NOT NULL DEFAULT 0, mrev INTEGER NOT NULL DEFAULT 0, seen_at TEXT, last_error TEXT, last_merge_at TEXT,
-    chg_seen INTEGER NOT NULL DEFAULT 0);
+    chg_seen INTEGER NOT NULL DEFAULT 0, editors TEXT);
 CREATE INDEX IF NOT EXISTS idx_co_doc ON cms_section_checkout(doc_id, status);
 """
 CO_MERGE_DDL_SQLITE = """
@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS cms_section_checkout (
     created_at VARCHAR(19) DEFAULT NULL, expires_at VARCHAR(19) DEFAULT NULL,
     ended_by VARCHAR(100) DEFAULT NULL, ended_at VARCHAR(19) DEFAULT NULL, base LONGTEXT, note VARCHAR(255) DEFAULT NULL,
     rev INT NOT NULL DEFAULT 0, mrev INT NOT NULL DEFAULT 0, seen_at VARCHAR(19) DEFAULT NULL, last_error VARCHAR(500) DEFAULT NULL,
-    last_merge_at VARCHAR(19) DEFAULT NULL, chg_seen INT NOT NULL DEFAULT 0,
+    last_merge_at VARCHAR(19) DEFAULT NULL, chg_seen INT NOT NULL DEFAULT 0, editors VARCHAR(500) DEFAULT NULL,
     KEY idx_co_doc (doc_id, status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 """
 
@@ -598,7 +598,8 @@ class BlockStore:
                 self._x(c, CO_DDL_MYSQL)
                 self._x(c, CO_MERGE_DDL_MYSQL)
                 have = {r["Field"] for r in self._all(c, "SHOW COLUMNS FROM cms_section_checkout")}
-            for col, ddl in (("chg_seen", "INTEGER NOT NULL DEFAULT 0" if self.dialect == "sqlite" else "INT NOT NULL DEFAULT 0"),):
+            for col, ddl in (("chg_seen", "INTEGER NOT NULL DEFAULT 0" if self.dialect == "sqlite" else "INT NOT NULL DEFAULT 0"),
+                             ("editors", "TEXT" if self.dialect == "sqlite" else "VARCHAR(500) DEFAULT NULL")):
                 if col not in have:                                   # tabel dibuat versi lama -> tambah kolom baru
                     self._x(c, f"ALTER TABLE cms_section_checkout ADD COLUMN {col} {ddl}")
             self._co_ready = True
@@ -661,17 +662,29 @@ class BlockStore:
         return self.get_checkout(co_id)
 
     # --- sesi Office (Fase 3): rev = nomor sesi DS (utk document.key; naik tiap sesi ditutup), mrev = penghitung merge (kendali konkurensi)
-    def co_seen(self, co_id: int, ttl_hours: float = 12) -> None:
-        """Penyunting masih membuka editor: tandai + perpanjang masa berlaku."""
+    def co_seen(self, co_id: int, ttl_hours: float = 12, user=None, users=None) -> None:
+        """Penyunting masih membuka editor: tandai + perpanjang masa berlaku.
+        user = id penyunting yang baru membuka (ditambahkan ke daftar orang); users = daftar id dari callback DS (menggantikan daftar)."""
         exp = (datetime.now() + timedelta(hours=ttl_hours)).strftime("%Y-%m-%d %H:%M:%S")
         with self._tx() as c:
             self._ensure_co(c)
-            self._x(c, "UPDATE cms_section_checkout SET seen_at=?, expires_at=? WHERE id=? AND status='active'", (_now(), exp, co_id))
+            if users is not None:
+                ids = {str(u) for u in users if str(u).strip()}
+            elif user is not None:
+                r = self._one(c, "SELECT editors FROM cms_section_checkout WHERE id=?", (co_id,))
+                ids = {x for x in ((r or {}).get("editors") or "").split(",") if x} | {str(user)}
+            else:
+                ids = None
+            if ids is None:
+                self._x(c, "UPDATE cms_section_checkout SET seen_at=?, expires_at=? WHERE id=? AND status='active'", (_now(), exp, co_id))
+            else:
+                self._x(c, "UPDATE cms_section_checkout SET seen_at=?, expires_at=?, editors=? WHERE id=? AND status='active'",
+                        (_now(), exp, ",".join(sorted(ids))[:500], co_id))
 
     def co_close_session(self, co_id: int) -> None:
         with self._tx() as c:
             self._ensure_co(c)
-            self._x(c, "UPDATE cms_section_checkout SET rev=rev+1, chg_seen=0 WHERE id=?", (co_id,))
+            self._x(c, "UPDATE cms_section_checkout SET rev=rev+1, chg_seen=0, editors=NULL WHERE id=?", (co_id,))
 
     def co_set_error(self, co_id: int, msg: Optional[str]) -> None:
         with self._tx() as c:
@@ -686,6 +699,21 @@ class BlockStore:
             r = self._one(c, "SELECT COUNT(*) AS n FROM cms_section_checkout WHERE status='active' AND id<>? AND seen_at IS NOT NULL AND seen_at>=?",
                           (exclude_id, since))
         return int(r["n"])
+
+    def co_open_people(self, exclude_id: int = 0, within_s: int = 300) -> tuple[int, set]:
+        """ORANG yang sedang membuka editor Office di tenant ini (kuota koneksi DS dihitung per orang, bukan per bagian).
+        Return (jumlah, himpunan id pengguna). Check-out terbuka tanpa daftar orang dihitung 1."""
+        since = (datetime.now() - timedelta(seconds=within_s)).strftime("%Y-%m-%d %H:%M:%S")
+        with self._tx() as c:
+            self._ensure_co(c)
+            rows = self._all(c, "SELECT editors FROM cms_section_checkout WHERE status='active' AND id<>? AND seen_at IS NOT NULL AND seen_at>=?",
+                             (exclude_id, since))
+        n, ids = 0, set()
+        for r in rows:
+            e = [x for x in (r.get("editors") or "").split(",") if x]
+            n += len(e) or 1
+            ids.update(e)
+        return n, ids
 
     def due_checkouts(self) -> list[dict]:
         """Check-out aktif yang sudah lewat masa berlaku (belum ditandai) — utk disapu worker (forcesave+merge dulu, baru expire)."""

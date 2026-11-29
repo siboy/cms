@@ -901,6 +901,7 @@ CREATE TABLE IF NOT EXISTS cms_section_checkout (
     seen_at     VARCHAR(19) DEFAULT NULL,             -- terakhir editor Office terlihat (heartbeat/callback) -> kuota koneksi DS
     last_error  VARCHAR(500) DEFAULT NULL,
     last_merge_at VARCHAR(19) DEFAULT NULL,
+    editors     VARCHAR(500) DEFAULT NULL,            -- id pengguna yang editornya terbuka (dari callback DS) -> kuota dihitung per ORANG
     chg_seen    INT NOT NULL DEFAULT 0,               -- jumlah perubahan DS (history.changes) yang sudah diatribusikan dlm sesi ini
     KEY idx_co_doc (doc_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

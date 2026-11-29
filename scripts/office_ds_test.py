@@ -139,6 +139,16 @@ os.environ["CMS_OFFICE_MAX"] = "1"
 co_b = s.checkout_section(D, I["hC"], "pic")
 r = pic.get(f"/api/checkouts/{co_b['id']}/office-config"); ok(r.status_code == 503 and r.get_json()["code"] == "office_quota", "kuota penuh -> 503 office_quota")
 s.end_checkout(co_b["id"], "pic"); os.environ.pop("CMS_OFFICE_MAX")
+# kuota dihitung per ORANG: 3 orang di SATU bagian = 3 (bukan 1); callback DS status 1 menyetel daftar orang
+s.co_seen(CO, users=["101", "102", "103"])
+n3, ids3 = s.co_open_people()
+ok(n3 == 3 and ids3 == {"101", "102", "103"}, "co_open_people: 3 orang di satu bagian dihitung 3")
+os.environ["CMS_OFFICE_MAX"] = "3"
+r = pic.get(f"/api/checkouts/{CO}/office-config"); ok(r.status_code == 503 and r.get_json()["code"] == "office_quota", "orang ke-4 (bukan anggota daftar) di bagian yang sama -> 503 office_quota")
+os.environ["CMS_OFFICE_MAX"] = "4"
+r = pic.get(f"/api/checkouts/{CO}/office-config"); ok(r.status_code == 200, "batas 4: orang ke-4 masuk")
+s.co_seen(CO, users=["101"]); ok(s.co_open_people()[0] == 1, "callback DS: satu orang tersisa -> dihitung 1")
+os.environ.pop("CMS_OFFICE_MAX")
 
 print("3. unduh berkas oleh DS")
 tok = ods.link_token(CO, "file", secret=SECRET)
