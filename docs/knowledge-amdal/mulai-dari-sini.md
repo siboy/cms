@@ -27,11 +27,10 @@ Skill yang SUDAH terpasang di `~/.claude/skills` (dikerjakan sesi user, bukan ag
 Semua QC ulang hari ini = SEBAGIAN. Perbaikan isi pasca-QC sudah dilakukan, tetapi QC BELUM diulang setelahnya.
 
 ## 3. PERINGATAN: penjadwal otomatis malam hari
-Penjadwal (tmux `penjadwal`, 22:00-04:00 WIB, anggaran USD 10) menjalankan semua job `disetujui` berstatus baru/perlu-ulang/sebagian/terputus, berurutan prioritas. Per 2026-12-26 21:20 WIB urutannya: Q07, Q08, Q13, Q17 (P1); Q04, Q06, Q09, Q11, Q12, Q15, S01, S03, S08, S09, S10 (P2); Q10 (M). Akibatnya:
+Penjadwal (tmux `penjadwal`, 22:00-04:00 WIB, anggaran USD 20 sejak 2026-12-26 atas permintaan user; sebelumnya USD 10) menjalankan semua job `disetujui` berstatus baru/perlu-ulang/sebagian/terputus, berurutan prioritas. Per 2026-12-26 21:20 WIB urutannya: Q07, Q08, Q13, Q17 (P1); Q04, Q11, Q12, Q15, S01, S03, S08, S09, S10 (P2); Q10 (M). **Q06 dan Q09 dicabut persetujuannya 2026-12-26 21:25 WIB atas permintaan user** (Q06 menunggu keputusan indeks Permenkes; Q09 dikerjakan manual); centang ulang di tab Antrean bila ingin agen mengerjakannya. Akibatnya:
 - Job sebagian akan diulang oleh agen baru yang MEMBACA catatan terakhir (`progress.json` + `run-NN.md`, NEXT-nya). Catatan sesi user (Q07 run 3; Q08, Q09, Q13 run 2) sudah ditulis agar agen tidak mengulang yang selesai; kolom `kendala` di antrean ringkasannya.
-- Q06 akan memakai anggaran hanya untuk mengulang "minta keputusan user". Kalau belum mau memutuskan, hapus centang persetujuan Q06 di tab Antrean.
-- Q09 sasaran asalnya ("RS + uji 2-3 dokumen") sudah hampir tercapai manual; agen bisa membuang anggaran.
-- Anggaran USD 10 habis terutama oleh job Q (malam 25->26: USD 9,10 untuk 7 job, tak ada yang lulus).
+- Q06 dan Q09 SUDAH dicabut persetujuannya (alasan: Q06 hanya akan mengulang "minta keputusan user"; Q09 sasarannya sudah tercapai manual), jadi tidak ikut jalan.
+- Anggaran (dulu USD 10) habis terutama oleh job Q (malam 25->26: USD 9,10 untuk 7 job, tak ada yang lulus).
 Sebelum jam 22:00, atau pagi setelahnya, cek tab Cron dan `catatan/<ID>/run-NN.md` terbaru; jangan menimpa pekerjaan agen tanpa membaca catatannya. Bila agen sudah mengubah skill, backupnya di `backup-manual/` dan NAS (lihat tab Logs).
 
 ## 4. Langkah yang disarankan (urut)
