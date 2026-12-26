@@ -5,7 +5,7 @@ Dibaca bila user bertanya soal andalalin / analisis dampak lalu lintas / rekomen
 ### Peraturan terindeks
 - `permenhub-17-2021` PM 17/2021 (BN 528/2021; mencabut PM 75/2015): isi utama. Pasal 4 (kategori), 5-10 (kriteria ukuran), 11 (kewajiban per skala), 12/13/14 (muatan dokumen/rekomendasi/standar), 15-24 (persetujuan, penilaian, surat kesanggupan), 25-50 (kompetensi), 51-56 (pengawasan, sanksi). Lampiran I-VI = gambar (OCR); `hp-kb pasal x --reg permenhub-17-2021 --label "Lampiran I"`.
 - `pp-30-2021` PP 30/2021 (BAB II Pasal 2-8 analisis dampak lalu lintas; Penjelasan Pasal 6 hal. 47: trip rate nasional). `uu-22-2009` UU 22/2009 Pasal 99-100.
-- Status berlaku belum diverifikasi (UU 22/2009 mungkin diubah UU 11/2020). Trip rate nasional dan standar teknis Menteri = ketetapan terpisah, BELUM ada di KB.
+- Status berlaku (BPK 2026-12-26): PM 17/2021 dan PM 96/2015 Berlaku, tanpa pengubah/pencabut (detail ta-aturan-berlaku.md). UU 22/2009 (mungkin diubah UU 11/2020) dan PP 30/2021: belum diverifikasi. Trip rate nasional dan standar teknis Menteri = ketetapan terpisah, BELUM ada di KB.
 
 ### Aturan inti (kutip pasal bila menjawab)
 - Tiga skala bangkitan (Pasal 4 ayat 2, per JAM): tinggi > 1.500 perjalanan; sedang 500-1.500; rendah 100-499. Ukuran per jenis kegiatan di Lampiran I (51 jenis di kode: 21 berukuran, 30 "wajib" tetap).
@@ -21,3 +21,5 @@ Dibaca bila user bertanya soal andalalin / analisis dampak lalu lintas / rekomen
 
 ### Kejanggalan sumber yang harus disebut bila relevan
 Butir terakhir Lampiran I berlabel "i." setelah "o."; ambang harian butir n/o tak bersambung (> 10.000 vs 3.000-4.000/hari); tempat wisata 5,0 ha ada pada dua pita (kode memakai yang lebih tinggi); Pasal 4 "lebih dari 1.500" vs butir n "1500 perjalanan"; rusun sederhana tanpa pita tinggi.
+
+- Ambang bangkitan (Lampiran I PM 17/2021; kode cms utils/andalalin.py dicocokkan ke gambar PDF hal. 45-48, 2026-12-26): RS > 700 TT tinggi / 201-700 sedang / 75-200 rendah; hotel > 300 kamar / 121-300 / 75-120; apartemen > 500 unit / 301-500 / 50-300; rusun sederhana sedang > 800, rendah 150-800 (tanpa pita tinggi). Contoh uji: RS 200 TT = rendah (standar teknis), 201 = sedang.

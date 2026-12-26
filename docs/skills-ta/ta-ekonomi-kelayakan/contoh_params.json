@@ -1,0 +1,12 @@
+{
+ "_catatan": "CONTOH ILUSTRATIF untuk uji alur; semua angka rekaan (bukan data proyek). Ganti dengan data klien berlabel. Satuan: juta Rp, tahun ke-0 = konstruksi.",
+ "investasi": [5000, 2000],
+ "label_investasi": "[contoh ilustratif] - di dokumen nyata: [dokumen klien] RAB/studi kelayakan pemrakarsa",
+ "manfaat": [0, 0, 1800, 1800, 1800, 1800, 1800, 1800, 1800, 1800, 1800, 1800],
+ "label_manfaat": "[contoh ilustratif] - di dokumen nyata: [dokumen klien] kapasitas x harga jual",
+ "biaya_om": [0, 0, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600],
+ "label_biaya_om": "[contoh ilustratif] - termasuk biaya RKL-RPL; di dokumen nyata: [dokumen klien]",
+ "diskonto": 0.10,
+ "label_diskonto": "[contoh ilustratif] 10% - di dokumen nyata: suku bunga kredit investasi SEKI BI / BI-Rate bulan analisis (belum diverifikasi; catat URL & periode)",
+ "sensitivitas": {"manfaat": [-0.10, -0.20], "biaya": [0.10, 0.20], "diskonto": [0.08, 0.12]}
+}
