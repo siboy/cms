@@ -27,6 +27,7 @@ CREATE INDEX ix_regchunk_doc ON reg_chunk(doc, bagian, label);
 """
 
 LAMP_RE = re.compile(r"(?m)^\s*LAMPIRAN\s+([IVXLC]+|\d+)\b[^\n]{0,40}$")
+LAMP_POLOS_RE = re.compile(r"(?m)^\s*LAMPIRAN\s*$")   # lampiran tunggal tanpa nomor (mis. Permenkes 2/2023 hal. 27)
 PEN_RE = re.compile(r"(?m)^\s*PENJELASAN\s*$")
 PASAL_RE = re.compile(r"(?m)^\s*Pasal\s+(\d+[A-Z]?|[IVX]{1,5})\s*$")
 BAB_RE = re.compile(r"(?m)^\s*BAB\s+([IVXLC]+)\s*\n\s*([^\n]{3,120})")
@@ -52,6 +53,7 @@ def split_long(text: str, limit=MAXC):
 def classify_pages(pages):
     """-> list[(bagian, label)] per halaman."""
     state, label, out = "pembukaan", "", []
+    diundang = False   # sudah melewati halaman pengundangan ("Diundangkan di ...")
     for i, p in enumerate(pages):
         head = p[:400]
         if i > 0 and PEN_RE.search(head) and state != "lampiran":
@@ -59,8 +61,12 @@ def classify_pages(pages):
         m = LAMP_RE.search(head)
         if m and i > 0 and state in ("tubuh", "lampiran", "penjelasan"):
             state, label = "lampiran", f"Lampiran {m.group(1)}"
+        elif i > 0 and state == "tubuh" and diundang and LAMP_POLOS_RE.search(head[:120]):
+            state, label = "lampiran", "Lampiran"
         elif state == "pembukaan" and re.search(r"(?m)^\s*Pasal\s+(1|I)\s*$", p):
             state = "tubuh"
+        if re.search(r"Diundangkan\s+di", p):
+            diundang = True
         out.append((state, label))
     if not any(b == "tubuh" for b, _ in out):          # tanpa "Pasal 1" yang terbaca (surat edaran, teks OCR): seluruh isi dianggap batang tubuh
         out = [("tubuh" if b == "pembukaan" else b, l) for b, l in out]
